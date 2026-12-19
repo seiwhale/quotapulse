@@ -29,7 +29,7 @@ export function openDatabase(dbPath: string): ServerDatabase {
 }
 
 export function runInTransaction<T>(db: ServerDatabase, fn: () => T): T {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();
     db.exec('COMMIT');

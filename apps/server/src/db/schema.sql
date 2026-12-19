@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_quota_windows_user_server_updated
   ON quota_windows(user_id, server_updated_at);
 
 CREATE TABLE IF NOT EXISTS usage_history (
-  id TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   subscription_id TEXT NOT NULL,
   window_key TEXT NOT NULL,
@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS usage_history (
   provenance TEXT NOT NULL,
   captured_at TEXT NOT NULL,
   server_updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, id),
   UNIQUE (user_id, subscription_id, window_key, captured_at)
 );
 

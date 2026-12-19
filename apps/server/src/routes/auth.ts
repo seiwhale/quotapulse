@@ -53,20 +53,22 @@ export function createBearerAuth(db: ServerDatabase, config: ServerConfig): Midd
       return c.json({ error: 'Missing bearer token' }, 401);
     }
 
+    const nowMs = config.now();
+    let claims;
     try {
-      const nowMs = config.now();
-      const claims = verifyJwt(token, config.jwtSecret, nowMs);
-      const device = findDeviceStmt.get(claims.deviceId, claims.sub) as { id: string; user_id: string } | undefined;
-      if (!device) {
-        return c.json({ error: 'Device not registered' }, 401);
-      }
-
-      touchDeviceStmt.run(new Date(nowMs).toISOString(), device.id);
-      c.set('auth', { userId: claims.sub, deviceId: claims.deviceId });
-      await next();
+      claims = verifyJwt(token, config.jwtSecret, nowMs);
     } catch {
       return c.json({ error: 'Invalid or expired access token' }, 401);
     }
+
+    const device = findDeviceStmt.get(claims.deviceId, claims.sub) as { id: string; user_id: string } | undefined;
+    if (!device) {
+      return c.json({ error: 'Device not registered' }, 401);
+    }
+
+    touchDeviceStmt.run(new Date(nowMs).toISOString(), device.id);
+    c.set('auth', { userId: claims.sub, deviceId: claims.deviceId });
+    await next();
   };
 }
 

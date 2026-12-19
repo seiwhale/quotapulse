@@ -19,12 +19,36 @@ export const STALE_OVERRIDE_MS = 2 * 60 * 60 * 1000; // 7,200,000 ms (2 hours)
 
 const ProvenanceSchema = z.enum(['official_cli', 'official_api', 'browser_ext', 'manual_clock']);
 
-const WeeklyResetAnchorSchema = z.object({
-  dayOfWeek: z.number().int().min(0).max(6),
-  hour: z.number().int().min(0).max(23),
-  minute: z.number().int().min(0).max(59),
-  timezone: z.string().min(1),
-});
+const WeeklyResetAnchorSchema = z
+  .object({
+    dayOfWeek: z.number().int().min(0).max(6),
+    hour: z.number().int().min(0).max(23),
+    minute: z.number().int().min(0).max(59),
+    timezone: z.string().min(1),
+  })
+  .strict();
+
+const QuietHoursSchema = z
+  .object({
+    startHour: z.number().int().min(0).max(23),
+    endHour: z.number().int().min(0).max(23),
+    timezone: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+const AlertConfigSchema = z
+  .object({
+    resetSoonMinutes: z.number().int().min(0).max(1440).optional(),
+    antiWasteMinutes: z.number().int().min(0).max(10080).optional(),
+    antiWasteMinRemainingPercent: z.number().min(0).max(100).optional(),
+    thresholdWarningPercent: z.number().min(0).max(100).optional(),
+    thresholdCriticalPercent: z.number().min(0).max(100).optional(),
+    muted: z.boolean().optional(),
+    enableResetRecovery: z.boolean().optional(),
+    enableAntiWaste: z.boolean().optional(),
+    quietHours: QuietHoursSchema.nullable().optional(),
+  })
+  .strict();
 
 const SubscriptionSchema = z.object({
   id: z.string().min(1).max(128),
@@ -37,7 +61,7 @@ const SubscriptionSchema = z.object({
   weeklyResetAnchor: WeeklyResetAnchorSchema.nullable().optional(),
   sourceMode: z.enum(['manual_clock', 'auto_desktop', 'official_api', 'browser_ext']).optional().default('manual_clock'),
   shareToTeamId: z.string().max(128).nullable().optional(),
-  alertConfig: z.record(z.string(), z.unknown()).nullable().optional(),
+  alertConfig: AlertConfigSchema.nullable().optional(),
   deleted: z.boolean().optional().default(false),
   updatedAt: z.string().datetime({ offset: true }),
 });

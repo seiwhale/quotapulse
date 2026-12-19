@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import { createApp, type AppInstance } from '../src/app.js';
+import { createBearerAuth } from '../src/routes/auth.js';
 import { assertNoForbiddenKeys, ForbiddenKeyError } from '../src/security/sanitize.js';
 
 const instances: AppInstance[] = [];
@@ -499,5 +500,118 @@ describe('Sync Round-trip & Provenance Priority (Review Focus #4)', () => {
       while (instances.length > 0) instances.pop()?.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Review Fixes (Multi-tenant History, Error Propagation, Strict AlertConfig)', () => {
+  it('allows two different users to push usage_history rows with identical client-supplied id', async () => {
+    const { app, db } = boot();
+    const regA = await jsonReq(app, 'POST', '/v1/auth/register', { deviceName: 'A', platform: 'macos' });
+    const regB = await jsonReq(app, 'POST', '/v1/auth/register', { deviceName: 'B', platform: 'ios' });
+
+    const payload = {
+      history: [
+        {
+          id: 'hist-1',
+          subscriptionId: 'sub-1',
+          windowKey: 'five_hour',
+          usedPercent: 40,
+          provenance: 'official_cli',
+          capturedAt: '2026-12-19T16:00:00.000Z',
+        },
+      ],
+    };
+
+    const pushA = await jsonReq(app, 'POST', '/v1/sync/push', payload, regA.data.accessToken);
+    const pushB = await jsonReq(app, 'POST', '/v1/sync/push', payload, regB.data.accessToken);
+    expect(pushA.status).toBe(200);
+    expect(pushA.data.accepted).toBe(1);
+    expect(pushB.status).toBe(200);
+    expect(pushB.data.accepted).toBe(1);
+
+    const rows = db
+      .prepare('SELECT user_id, id FROM usage_history WHERE id = ? ORDER BY user_id ASC')
+      .all('hist-1') as Array<{ user_id: string; id: string }>;
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.user_id))).toEqual(new Set([regA.data.userId, regB.data.userId]));
+  });
+
+  it('propagates DB and downstream errors after valid Bearer JWT as HTTP 500 instead of 401', async () => {
+    const inst = boot();
+    // Register route before first request so Hono SmartRouter includes it
+    inst.app.get('/v1/test-boom', createBearerAuth(inst.db, inst.config), () => {
+      throw new Error('downstream failure');
+    });
+
+    const reg = await jsonReq(inst.app, 'POST', '/v1/auth/register', { deviceName: 'Mac', platform: 'macos' });
+
+    // Downstream handler error after auth succeeds must return 500, not 401
+    const downstreamRes = await jsonReq(inst.app, 'GET', '/v1/test-boom', undefined, reg.data.accessToken);
+    expect(downstreamRes.status).toBe(500);
+
+    // Close DB so the lookup inside createBearerAuth fails with a DB error, not a JWT error
+    inst.close();
+    const dbRes = await jsonReq(inst.app, 'GET', '/v1/devices', undefined, reg.data.accessToken);
+    expect(dbRes.status).toBe(500);
+  });
+
+  it('enforces strict whitelisted alertConfig schema and rejects unknown keys with HTTP 400', async () => {
+    const { app, db } = boot();
+    const reg = await jsonReq(app, 'POST', '/v1/auth/register', { deviceName: 'Mac', platform: 'macos' });
+
+    const invalid = await jsonReq(
+      app,
+      'POST',
+      '/v1/sync/push',
+      {
+        subscriptions: [
+          {
+            id: 'sub-bad-alert',
+            providerId: 'claude',
+            tierId: 'pro',
+            alertConfig: { muted: false, unknownArbitraryField: 'injected' },
+            updatedAt: '2026-12-19T16:00:00.000Z',
+          },
+        ],
+      },
+      reg.data.accessToken,
+    );
+    expect(invalid.status).toBe(400);
+    const countAfterInvalid = (db.prepare('SELECT COUNT(*) as c FROM subscriptions').get() as { c: number }).c;
+    expect(countAfterInvalid).toBe(0);
+
+    const validAlertConfig = {
+      resetSoonMinutes: 15,
+      antiWasteMinutes: 45,
+      antiWasteMinRemainingPercent: 30,
+      thresholdWarningPercent: 75,
+      thresholdCriticalPercent: 90,
+      muted: false,
+      enableResetRecovery: true,
+      enableAntiWaste: true,
+      quietHours: { startHour: 23, endHour: 7, timezone: 'Asia/Shanghai' },
+    };
+    const valid = await jsonReq(
+      app,
+      'POST',
+      '/v1/sync/push',
+      {
+        subscriptions: [
+          {
+            id: 'sub-good-alert',
+            providerId: 'claude',
+            tierId: 'pro',
+            alertConfig: validAlertConfig,
+            updatedAt: '2026-12-19T16:00:00.000Z',
+          },
+        ],
+      },
+      reg.data.accessToken,
+    );
+    expect(valid.status).toBe(200);
+    expect(valid.data.accepted).toBe(1);
+
+    const pull = await jsonReq(app, 'GET', '/v1/sync/pull', undefined, reg.data.accessToken);
+    expect(pull.data.subscriptions[0].alertConfig).toEqual(validAlertConfig);
   });
 });
