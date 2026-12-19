@@ -274,13 +274,11 @@ class JsonFileQuotaStore implements QuotaStore {
 
   final String filePath;
   final InMemoryQuotaStore _memory = InMemoryQuotaStore();
-  bool _loaded = false;
+  Future<void>? _loadFuture;
   int _writeCounter = 0;
   Future<void> _writeChain = Future<void>.value();
 
-  Future<void> _ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  Future<void> _loadFromDisk() async {
     final file = File(filePath);
     if (!await file.exists()) return;
     final raw = await file.readAsString();
@@ -289,18 +287,41 @@ class JsonFileQuotaStore implements QuotaStore {
     _memory.loadSnapshotMap(decoded);
   }
 
+  Future<void> _ensureLoaded() {
+    final existing = _loadFuture;
+    if (existing != null) return existing;
+    final future = _loadFromDisk().catchError((Object err, StackTrace st) {
+      _loadFuture = null;
+      Error.throwWithStackTrace(err, st);
+    });
+    _loadFuture = future;
+    return future;
+  }
+
   Future<void> _persist() {
     final encoded =
         const JsonEncoder.withIndent('  ').convert(_memory.toSnapshotMap());
-    _writeChain = _writeChain.then((_) async {
+    final writeFuture = _writeChain.then((_) async {
       final target = File(filePath);
       await target.parent.create(recursive: true);
       _writeCounter += 1;
       final tmpFile = File('$filePath.tmp.$pid.$_writeCounter');
-      await tmpFile.writeAsString(encoded, flush: true);
-      await tmpFile.rename(filePath);
+      try {
+        await tmpFile.writeAsString(encoded, flush: true);
+        await tmpFile.rename(filePath);
+      } catch (_) {
+        try {
+          if (await tmpFile.exists()) {
+            await tmpFile.delete();
+          }
+        } catch (_) {
+          // Best-effort cleanup of temp file.
+        }
+        rethrow;
+      }
     });
-    return _writeChain;
+    _writeChain = writeFuture.catchError((Object _) {});
+    return writeFuture;
   }
 
   @override

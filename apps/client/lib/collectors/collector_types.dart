@@ -95,19 +95,31 @@ class DartIoProcessRunner implements ProcessRunner {
     String? stdinPayload,
   }) async {
     final process = await Process.start(executable, arguments);
-    if (stdinPayload != null) {
-      process.stdin.write(stdinPayload);
-    }
-    await process.stdin.close();
 
-    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
-    final stderrFuture = process.stderr.transform(utf8.decoder).join();
+    final stdoutFuture = process.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .join();
+    final stderrFuture = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .join();
+
+    unawaited(process.stdin.done.catchError((Object _) {}));
+    try {
+      if (stdinPayload != null) {
+        process.stdin.write(stdinPayload);
+      }
+      await process.stdin.close();
+    } on IOException {
+      // Ignore broken pipe if child exited before reading stdin.
+    }
 
     final effectiveTimeout = timeout ?? const Duration(seconds: 10);
     final exitCode = await process.exitCode.timeout(
       effectiveTimeout,
       onTimeout: () {
         process.kill();
+        unawaited(stdoutFuture.catchError((Object _) => ''));
+        unawaited(stderrFuture.catchError((Object _) => ''));
         throw TimeoutException(
           'Process "$executable" timed out after ${effectiveTimeout.inSeconds}s',
           effectiveTimeout,

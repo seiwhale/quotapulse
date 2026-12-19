@@ -129,7 +129,7 @@ class CodexRpcAdapter {
     try {
       runResult = await runner.run(
         executable,
-        const <String>['app-server'],
+        const <String>['-s', 'read-only', '-a', 'never', 'app-server'],
         timeout: timeout,
         stdinPayload: _rpcRequest,
       );

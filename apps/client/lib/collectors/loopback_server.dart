@@ -18,6 +18,7 @@ class LoopbackReceiverServer {
     int port = defaultPort,
     this.maxBodyBytes = 65536,
     this.nowUtc,
+    this.resolveSubscriptionId,
   }) : _requestedPort = port;
 
   static const int defaultPort = 47821;
@@ -27,6 +28,7 @@ class LoopbackReceiverServer {
   final int _requestedPort;
   final int maxBodyBytes;
   final DateTime Function()? nowUtc;
+  final String Function(String providerId)? resolveSubscriptionId;
 
   HttpServer? _server;
 
@@ -200,18 +202,6 @@ class LoopbackReceiverServer {
         return;
       }
 
-      try {
-        assertNoForbiddenKeys(decoded);
-      } on ForbiddenKeyException catch (e) {
-        await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
-          'error': e.toString(),
-          'code': 'FORBIDDEN_KEY',
-          'key': e.key,
-          'path': e.keyPath,
-        });
-        return;
-      }
-
       final now = (nowUtc?.call() ?? DateTime.now().toUtc()).toUtc();
       if (path == '/ingest/statusline') {
         await _handleStatusLine(req, decoded, now);
@@ -231,20 +221,43 @@ class LoopbackReceiverServer {
     }
   }
 
+  static String? _nonEmptyString(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   Future<void> _handleStatusLine(
     HttpRequest req,
     Map<String, dynamic> decoded,
     DateTime now,
   ) async {
+    final rawSubId = decoded['subscriptionId'];
+    if (rawSubId != null && rawSubId is! String) {
+      await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
+        'error': 'subscriptionId must be a string',
+        'code': 'malformed_payload',
+      });
+      return;
+    }
+
+    final rawLimits = decoded['rate_limits'] ?? decoded['rateLimits'];
+    try {
+      assertNoForbiddenKeys(rawLimits);
+    } on ForbiddenKeyException catch (e) {
+      await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
+        'error': e.toString(),
+        'code': 'FORBIDDEN_KEY',
+        'key': e.key,
+        'path': e.keyPath,
+      });
+      return;
+    }
+
     final headerSubId =
-        req.headers.value('x-quotapulse-subscription-id')?.trim();
-    final bodySubId = (decoded['subscriptionId'] as String?)?.trim();
-    final subscriptionId =
-        (headerSubId != null && headerSubId.isNotEmpty)
-            ? headerSubId
-            : (bodySubId != null && bodySubId.isNotEmpty)
-                ? bodySubId
-                : 'claude_default';
+        _nonEmptyString(req.headers.value('x-quotapulse-subscription-id'));
+    final bodySubId = _nonEmptyString(rawSubId);
+    final subscriptionId = headerSubId ?? bodySubId ?? 'claude_default';
 
     final result = ClaudeStatusLineAdapter.parse(
       decoded,
@@ -259,10 +272,13 @@ class LoopbackReceiverServer {
       return;
     }
 
+    final serialized = result.windows.map((w) => w.toJson()).toList();
+    assertNoForbiddenKeys(serialized);
+
     await onSnapshots(result.windows);
     await _sendJson(req, HttpStatus.ok, <String, dynamic>{
       'accepted': result.windows.length,
-      'windows': result.windows.map((w) => w.toJson()).toList(),
+      'windows': serialized,
     });
   }
 
@@ -271,19 +287,76 @@ class LoopbackReceiverServer {
     Map<String, dynamic> decoded,
     DateTime now,
   ) async {
-    final defaultSubId = (decoded['subscriptionId'] as String?)?.trim();
-    final rawList = decoded['windows'] is List<dynamic>
-        ? decoded['windows'] as List<dynamic>
+    try {
+      assertNoForbiddenKeys(decoded);
+    } on ForbiddenKeyException catch (e) {
+      await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
+        'error': e.toString(),
+        'code': 'FORBIDDEN_KEY',
+        'key': e.key,
+        'path': e.keyPath,
+      });
+      return;
+    }
+
+    final rawTopSubId = decoded['subscriptionId'];
+    final rawTopProviderId = decoded['providerId'];
+    final rawTopCapturedAt = decoded['capturedAt'];
+    if ((rawTopSubId != null && rawTopSubId is! String) ||
+        (rawTopProviderId != null && rawTopProviderId is! String) ||
+        (rawTopCapturedAt != null && rawTopCapturedAt is! String)) {
+      await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
+        'error': 'Invalid string field in extension payload',
+        'code': 'malformed_payload',
+      });
+      return;
+    }
+
+    final defaultSubId = _nonEmptyString(rawTopSubId);
+    final defaultProviderId = _nonEmptyString(rawTopProviderId);
+    final defaultCapturedAt = rawTopCapturedAt is String
+        ? DateTime.tryParse(rawTopCapturedAt.trim())?.toUtc()
+        : null;
+
+    final rawWindowsField = decoded['windows'];
+    if (rawWindowsField != null && rawWindowsField is! List<dynamic>) {
+      await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
+        'error': 'windows field must be a list',
+        'code': 'malformed_payload',
+      });
+      return;
+    }
+    final rawList = rawWindowsField is List<dynamic>
+        ? rawWindowsField
         : <dynamic>[decoded];
 
     final parsed = <QuotaWindowState>[];
     for (final item in rawList) {
       if (item is! Map<String, dynamic>) continue;
+
+      final rawItemSubId = item['subscriptionId'];
+      final rawItemProviderId = item['providerId'];
+      final rawWindowKey = item['windowKey'];
+      final rawType = item['windowType'];
+      if ((rawItemSubId != null && rawItemSubId is! String) ||
+          (rawItemProviderId != null && rawItemProviderId is! String) ||
+          (rawWindowKey != null && rawWindowKey is! String) ||
+          (rawType != null && rawType is! String)) {
+        await _sendJson(req, HttpStatus.badRequest, <String, dynamic>{
+          'error': 'Invalid string field in extension window item',
+          'code': 'malformed_payload',
+        });
+        return;
+      }
+
+      final providerId =
+          _nonEmptyString(rawItemProviderId) ?? defaultProviderId;
+      final resolvedFromProvider = providerId == null
+          ? null
+          : (resolveSubscriptionId?.call(providerId) ?? providerId);
       final subId =
-          ((item['subscriptionId'] as String?)?.trim().isNotEmpty ?? false)
-              ? (item['subscriptionId'] as String).trim()
-              : defaultSubId;
-      final windowKey = (item['windowKey'] as String?)?.trim();
+          _nonEmptyString(rawItemSubId) ?? defaultSubId ?? resolvedFromProvider;
+      final windowKey = _nonEmptyString(rawWindowKey);
       if (subId == null ||
           subId.isEmpty ||
           windowKey == null ||
@@ -291,9 +364,8 @@ class LoopbackReceiverServer {
         continue;
       }
 
-      final rawType = item['windowType'] as String?;
       WindowType windowType = WindowType.rollingFromFirstUse;
-      if (rawType != null) {
+      if (rawType is String) {
         try {
           windowType = WindowType.fromWire(rawType);
         } catch (_) {
@@ -308,11 +380,12 @@ class LoopbackReceiverServer {
       final rawCapturedAt = item['capturedAt'];
 
       final resetsAt = rawResetsAt is String
-          ? DateTime.tryParse(rawResetsAt)?.toUtc()
+          ? DateTime.tryParse(rawResetsAt.trim())?.toUtc()
           : null;
-      final capturedAt = rawCapturedAt is String
-          ? (DateTime.tryParse(rawCapturedAt)?.toUtc() ?? now)
-          : now;
+      final itemCapturedAt = rawCapturedAt is String
+          ? DateTime.tryParse(rawCapturedAt.trim())?.toUtc()
+          : null;
+      final capturedAt = itemCapturedAt ?? defaultCapturedAt ?? now;
       final usedPercent = rawUsedPercent is num
           ? rawUsedPercent.toDouble().clamp(0.0, 100.0)
           : null;

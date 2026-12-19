@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -877,12 +878,289 @@ void main() {
       );
     });
   });
+
+  group('Fix Round 1 Regressions', () {
+    Future<HttpTransportResponse> postLoopback({
+      required int port,
+      required String path,
+      required Map<String, dynamic> payload,
+      String token = 'fix-r1-tok',
+    }) async {
+      final transport = DartIoHttpTransport();
+      try {
+        return await transport.send(
+          method: 'POST',
+          uri: Uri.parse('http://127.0.0.1:$port$path'),
+          headers: <String, String>{
+            'authorization': 'Bearer $token',
+            'content-type': 'application/json',
+          },
+          body: jsonEncode(payload),
+        );
+      } finally {
+        transport.close();
+      }
+    }
+
+    test('Fix #1: /ingest/extension supports providerId, top-level capturedAt & 400 on non-strings',
+        () async {
+      final received = <QuotaWindowState>[];
+      final server = LoopbackReceiverServer(
+        bearerToken: 'fix-r1-tok',
+        port: 0,
+        resolveSubscriptionId: (providerId) => 'sub_$providerId',
+        onSnapshots: received.addAll,
+      );
+      await server.start();
+      addTearDown(server.stop);
+
+      final res = await postLoopback(
+        port: server.port,
+        path: '/ingest/extension',
+        payload: <String, dynamic>{
+          'providerId': 'cursor',
+          'provenance': 'browser_ext',
+          'capturedAt': '2026-12-19T14:30:00.000Z',
+          'windows': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'windowKey': 'monthly',
+              'usedPercent': 62.0,
+              'resetsAt': '2027-01-01T00:00:00.000Z',
+            },
+          ],
+        },
+      );
+      expect(res.statusCode, 200);
+      expect(received, hasLength(1));
+      expect(received.first.subscriptionId, 'sub_cursor');
+      expect(received.first.provenance, Provenance.browserExt);
+      expect(received.first.capturedAt, DateTime.utc(2026, 12, 19, 14, 30));
+
+      final badTop = await postLoopback(
+        port: server.port,
+        path: '/ingest/extension',
+        payload: const <String, dynamic>{
+          'subscriptionId': 123,
+          'windowKey': 'monthly',
+          'usedPercent': 10,
+        },
+      );
+      expect(badTop.statusCode, 400);
+
+      final badItem = await postLoopback(
+        port: server.port,
+        path: '/ingest/extension',
+        payload: <String, dynamic>{
+          'providerId': 'cursor',
+          'windows': <Map<String, dynamic>>[
+            const <String, dynamic>{'windowKey': 42, 'usedPercent': 10},
+          ],
+        },
+      );
+      expect(badItem.statusCode, 400);
+
+      final badStatusSub = await postLoopback(
+        port: server.port,
+        path: '/ingest/statusline',
+        payload: const <String, dynamic>{
+          'subscriptionId': 999,
+          'rate_limits': <String, dynamic>{},
+        },
+      );
+      expect(badStatusSub.statusCode, 400);
+    });
+
+    test('Fix #2: /ingest/statusline allows benign *_tokens metadata outside rate_limits',
+        () async {
+      final received = <QuotaWindowState>[];
+      final server = LoopbackReceiverServer(
+        bearerToken: 'fix-r1-tok',
+        port: 0,
+        onSnapshots: received.addAll,
+      );
+      await server.start();
+      addTearDown(server.stop);
+
+      final realistic = await postLoopback(
+        port: server.port,
+        path: '/ingest/statusline',
+        payload: <String, dynamic>{
+          'model': <String, dynamic>{'id': 'claude-opus-4-6'},
+          'context_window': <String, dynamic>{
+            'total_input_tokens': 15234,
+            'total_output_tokens': 4120,
+            'current_usage': <String, dynamic>{
+              'cache_read_input_tokens': 9000,
+            },
+          },
+          'rate_limits': <String, dynamic>{
+            'five_hour': <String, dynamic>{
+              'used_percentage': 18.5,
+              'resets_at': 1797696000,
+            },
+            'seven_day': <String, dynamic>{
+              'used_percentage': 44.0,
+              'resets_at': 1798128000,
+            },
+          },
+        },
+      );
+      expect(realistic.statusCode, 200);
+      expect(received, hasLength(2));
+
+      final poisonedLimits = await postLoopback(
+        port: server.port,
+        path: '/ingest/statusline',
+        payload: <String, dynamic>{
+          'rate_limits': <String, dynamic>{
+            'five_hour': <String, dynamic>{
+              'used_percentage': 10.0,
+              'apiKey': 'sk-leak',
+            },
+          },
+        },
+      );
+      expect(poisonedLimits.statusCode, 400);
+      expect(poisonedLimits.body, contains('FORBIDDEN_KEY'));
+    });
+
+    test('Fix #3: JsonFileQuotaStore concurrent startup load & write failure recovery',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('qp_r1_store_');
+      addTearDown(() async {
+        if (tmpDir.existsSync()) await tmpDir.delete(recursive: true);
+      });
+
+      final now = DateTime.utc(2026, 12, 19, 15, 0);
+      final filePath = '${tmpDir.path}/store.json';
+      final seed = JsonFileQuotaStore(filePath);
+      await seed.upsertSubscription(
+        Subscription(
+          id: 'sub_existing',
+          providerId: 'claude',
+          tierId: 'pro',
+          updatedAt: now,
+        ),
+      );
+
+      // Fresh instance with concurrent startup reads & write
+      final fresh = JsonFileQuotaStore(filePath);
+      final results = await Future.wait<Object?>(<Future<Object?>>[
+        fresh.listSubscriptions(),
+        fresh.upsertSubscription(
+          Subscription(
+            id: 'sub_new',
+            providerId: 'openai_codex',
+            tierId: 'plus',
+            updatedAt: now,
+          ),
+        ),
+      ]);
+      expect((results.first as List<Subscription>).map((s) => s.id),
+          contains('sub_existing'));
+      final afterConcurrent = await JsonFileQuotaStore(filePath).listSubscriptions();
+      expect(
+        afterConcurrent.map((s) => s.id).toSet(),
+        <String>{'sub_existing', 'sub_new'},
+      );
+
+      // Poisoning test: block parent dir with a regular file, fail once, then recover
+      final blocker = File('${tmpDir.path}/blocked_parent');
+      await blocker.writeAsString('not a dir');
+      final blockedStore = JsonFileQuotaStore('${blocker.path}/store.json');
+      await expectLater(
+        () => blockedStore.upsertSubscription(
+          Subscription(
+            id: 'sub_fail',
+            providerId: 'claude',
+            tierId: 'pro',
+            updatedAt: now,
+          ),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      await blocker.delete();
+      await blockedStore.upsertSubscription(
+        Subscription(
+          id: 'sub_recovered',
+          providerId: 'claude',
+          tierId: 'max',
+          updatedAt: now,
+        ),
+      );
+      final recovered =
+          await JsonFileQuotaStore('${blocker.path}/store.json').listSubscriptions();
+      expect(recovered.map((s) => s.id), contains('sub_recovered'));
+    });
+
+    test('Fix #4: CodexRpcAdapter.probe passes read-only flags & JSON-RPC stdin',
+        () async {
+      const adapter = CodexRpcAdapter();
+      final runner = _FakeProcessRunner(
+        (_) async => ProcessRunResult(
+          exitCode: 0,
+          stdout: jsonEncode(<String, dynamic>{
+            'jsonrpc': '2.0',
+            'id': 1,
+            'result': <String, dynamic>{
+              'rate_limits': <String, dynamic>{
+                'primary_window': <String, dynamic>{
+                  'used_percent': 20.0,
+                  'reset_at': 1797696000,
+                },
+              },
+            },
+          }),
+          stderr: '',
+        ),
+      );
+
+      final res = await adapter.probe(
+        runner,
+        subscriptionId: 'sub_codex',
+        nowUtc: DateTime.utc(2026, 12, 19, 15, 0),
+      );
+      expect(res.isOk, isTrue);
+      expect(
+        runner.lastArguments,
+        const <String>['-s', 'read-only', '-a', 'never', 'app-server'],
+      );
+      expect(
+        runner.lastStdinPayload,
+        '{"jsonrpc":"2.0","id":1,"method":"account/rateLimits/read","params":{}}\n',
+      );
+    });
+
+    test('Fix #5: DartIoProcessRunner handles timeout and early exit cleanly',
+        () async {
+      const runner = DartIoProcessRunner();
+      final quick = await runner.run(
+        '/bin/sh',
+        const <String>['-c', 'exit 0'],
+        stdinPayload: 'ignored-input\n',
+        timeout: const Duration(seconds: 2),
+      );
+      expect(quick.exitCode, 0);
+
+      await expectLater(
+        () => runner.run(
+          '/bin/sh',
+          const <String>['-c', 'sleep 2'],
+          timeout: const Duration(milliseconds: 80),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+    });
+  });
 }
 
 class _FakeProcessRunner implements ProcessRunner {
   _FakeProcessRunner(this._handler);
 
   final Future<ProcessRunResult> Function(String executable) _handler;
+  List<String>? lastArguments;
+  String? lastStdinPayload;
 
   @override
   Future<ProcessRunResult> run(
@@ -891,6 +1169,8 @@ class _FakeProcessRunner implements ProcessRunner {
     Duration? timeout,
     String? stdinPayload,
   }) {
+    lastArguments = arguments;
+    lastStdinPayload = stdinPayload;
     return _handler(executable);
   }
 }
