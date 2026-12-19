@@ -10,6 +10,7 @@ import {
 export interface AlertDispatcherOptions {
   now?: () => number;
   fetchFn?: typeof fetch;
+  timeoutMs?: number;
 }
 
 export interface DispatchTarget {
@@ -102,6 +103,8 @@ export class AlertDispatcher {
   private readonly db: ServerDatabase;
   private readonly now: () => number;
   private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs: number;
+  private readonly inFlight = new Set<string>();
   private readonly findDeliveryStmt: ReturnType<ServerDatabase['prepare']>;
   private readonly upsertDeliveryStmt: ReturnType<ServerDatabase['prepare']>;
 
@@ -109,6 +112,7 @@ export class AlertDispatcher {
     this.db = db;
     this.now = opts.now ?? (() => Date.now());
     this.fetchFn = opts.fetchFn ?? globalThis.fetch;
+    this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.findDeliveryStmt = db.prepare('SELECT status FROM alert_deliveries WHERE dedup_key = ?');
     this.upsertDeliveryStmt = db.prepare(`
       INSERT INTO alert_deliveries (
@@ -125,11 +129,15 @@ export class AlertDispatcher {
 
   async dispatch(target: DispatchTarget, event: AlertEvent): Promise<DispatchResult> {
     const deliveryKey = `${event.dedupKey}::${target.channelId}`;
+    if (this.inFlight.has(deliveryKey)) {
+      return { delivered: false, skipped: true, dedupKey: deliveryKey };
+    }
     const existing = this.findDeliveryStmt.get(deliveryKey) as { status: string } | undefined;
     if (existing?.status === 'sent') {
       return { delivered: false, skipped: true, dedupKey: deliveryKey };
     }
 
+    this.inFlight.add(deliveryKey);
     const formatted = formatWebhookPayload(target.channel, event);
     const nowIso = new Date(this.now()).toISOString();
 
@@ -138,6 +146,7 @@ export class AlertDispatcher {
         method: formatted.method,
         headers: formatted.headers,
         body: formatted.rawBody,
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
       const ok = response.ok;
       this.upsertDeliveryStmt.run(
@@ -174,6 +183,8 @@ export class AlertDispatcher {
         nowIso,
       );
       return { delivered: false, skipped: false, dedupKey: deliveryKey, error: message };
+    } finally {
+      this.inFlight.delete(deliveryKey);
     }
   }
 

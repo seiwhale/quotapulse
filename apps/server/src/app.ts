@@ -24,6 +24,7 @@ export function createApp(opts?: CreateAppOptions): AppInstance {
   const alertDispatcher = new AlertDispatcher(db, {
     now: config.now,
     fetchFn: config.fetchFn,
+    timeoutMs: config.alertTimeoutMs,
   });
 
   app.onError((err, c) => {
@@ -47,13 +48,20 @@ export function createApp(opts?: CreateAppOptions): AppInstance {
   app.route('/', createBoardRoutes(db));
 
   let closed = false;
+  let evaluating = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   if (config.alertEvaluateIntervalMs > 0) {
     timer = setInterval(() => {
-      if (closed) return;
-      void alertDispatcher.evaluateAll().catch(() => {
-        // Swallow background alert evaluator errors so the timer loop stays resilient
-      });
+      if (closed || evaluating) return;
+      evaluating = true;
+      void alertDispatcher
+        .evaluateAll()
+        .catch(() => {
+          // Swallow background alert evaluator errors so the timer loop stays resilient
+        })
+        .finally(() => {
+          evaluating = false;
+        });
     }, config.alertEvaluateIntervalMs);
     timer.unref?.();
   }

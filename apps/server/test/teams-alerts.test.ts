@@ -605,4 +605,87 @@ describe('Alert Channels, Webhooks & Evaluator Deduplication', () => {
     expect(eval2.data.deduplicated).toBe(3);
     expect(calls).toHaveLength(3);
   });
+
+  it('prevents concurrent evaluateAll double-delivery via in-flight tracking and forwards AbortSignal timeout', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    let releaseFetch!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+
+    const slowFetch: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      await gate;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const clock = Date.parse('2026-12-19T12:00:00.000Z');
+    const { app, alertDispatcher } = boot({ now: () => clock, fetchFn: slowFetch, alertTimeoutMs: 5_000 });
+    const admin = await registerUser(app, 'Admin');
+
+    const created = await jsonReq(
+      app,
+      'POST',
+      '/v1/teams',
+      { name: 'Concurrency Team', monthlyBudgetUsd: 1000 },
+      admin.accessToken,
+    );
+    const workspaceId = created.data.workspaceId as string;
+
+    await jsonReq(
+      app,
+      'POST',
+      `/v1/teams/${workspaceId}/webhooks`,
+      { type: 'slack', url: 'https://hooks.slack.com/services/T1/B1/CONC' },
+      admin.accessToken,
+    );
+    await jsonReq(
+      app,
+      'POST',
+      `/v1/teams/${workspaceId}/pool-snapshots`,
+      { providerId: 'openai', usedUsd: 950, budgetUsd: 1000, capturedAt: '2026-12-19T11:55:00.000Z' },
+      admin.accessToken,
+    );
+
+    const p1 = alertDispatcher.evaluateAll({ workspaceId });
+    const p2 = alertDispatcher.evaluateAll({ workspaceId });
+    releaseFetch();
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+    expect(r1.delivered + r2.delivered).toBe(1);
+    expect(r1.deduplicated + r2.deduplicated).toBe(1);
+  });
+
+  it('RFC 2047 UTF-8 Base64-encodes non-ASCII ntfy Title headers while keeping pure ASCII titles readable', () => {
+    const chineseTitle = '团队预算告警：已用 92%';
+    const event: AlertEvent = {
+      eventType: 'budget_threshold_90',
+      severity: 'critical',
+      title: chineseTitle,
+      message: '团队月度预算已达 92%',
+      dedupKey: 'team:ws-cn:budget:90:2026-12',
+      occurredAt: '2026-12-19T12:00:00.000Z',
+    };
+
+    const formatted = formatWebhookPayload({ type: 'ntfy', url: 'https://ntfy.sh', topic: 'cn-alerts' }, event);
+    const encodedTitle = formatted.headers['Title'];
+    expect(encodedTitle).toMatch(/^[\x20-\x7E]*$/);
+    expect(encodedTitle).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
+
+    // Must not throw ByteString TypeError in Node Undici Headers
+    expect(() => new Headers(formatted.headers)).not.toThrow();
+
+    // RFC 2047 payload decodes back to exact original UTF-8 title
+    const b64 = encodedTitle.slice('=?UTF-8?B?'.length, -'?='.length);
+    expect(Buffer.from(b64, 'base64').toString('utf8')).toBe(chineseTitle);
+
+    // Pure ASCII title stays plain and readable
+    const asciiFormatted = formatWebhookPayload(
+      { type: 'ntfy', url: 'https://ntfy.sh', topic: 'en-alerts' },
+      { ...event, title: 'Team Budget 90% Reached' },
+    );
+    expect(asciiFormatted.headers['Title']).toBe('Team Budget 90% Reached');
+  });
 });

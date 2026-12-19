@@ -65,8 +65,12 @@ export function isValidHttpUrl(value: string): boolean {
   }
 }
 
-function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').trim();
+function encodeHeaderValue(value: string): string {
+  const cleaned = value.replace(/[\r\n]+/g, ' ').trim();
+  if (/^[\x20-\x7E]*$/.test(cleaned)) {
+    return cleaned;
+  }
+  return `=?UTF-8?B?${Buffer.from(cleaned, 'utf8').toString('base64')}?=`;
 }
 
 function buildDetailLines(event: AlertEvent): string[] {
@@ -228,7 +232,7 @@ function formatSecondaryChannel(
         method: 'POST',
         headers: {
           'content-type': 'text/plain; charset=utf-8',
-          Title: sanitizeHeaderValue(event.title),
+          Title: encodeHeaderValue(event.title),
           Priority: priority,
           Tags: `${tagIcon},quotapulse`,
           ...customHeaders,

@@ -12,6 +12,7 @@ export interface ServerConfig {
   pairingTtlMs: number;
   jwtTtlSeconds: number;
   alertEvaluateIntervalMs: number;
+  alertTimeoutMs: number;
   fetchFn: typeof fetch;
   now: () => number;
 }
@@ -24,6 +25,7 @@ export interface CreateAppOptions {
   pairingTtlMs?: number;
   jwtTtlSeconds?: number;
   alertEvaluateIntervalMs?: number;
+  alertTimeoutMs?: number;
   fetchFn?: typeof fetch;
   now?: () => number;
 }
@@ -41,6 +43,9 @@ export function resolveConfig(opts: CreateAppOptions = {}): ServerConfig {
   const rawEvalInterval =
     opts.alertEvaluateIntervalMs ??
     Number.parseInt(process.env.ALERT_EVALUATE_INTERVAL_MS ?? String(60 * 1000), 10);
+  const rawAlertTimeout =
+    opts.alertTimeoutMs ??
+    Number.parseInt(process.env.ALERT_TIMEOUT_MS ?? String(10_000), 10);
 
   return {
     port: Number.isFinite(port) && port > 0 ? port : 8787,
@@ -52,6 +57,7 @@ export function resolveConfig(opts: CreateAppOptions = {}): ServerConfig {
     pairingTtlMs: Number.isFinite(pairingTtlMs) && pairingTtlMs > 0 ? pairingTtlMs : 5 * 60 * 1000,
     jwtTtlSeconds: Number.isFinite(jwtTtlSeconds) && jwtTtlSeconds > 0 ? jwtTtlSeconds : 30 * 24 * 3600,
     alertEvaluateIntervalMs: Number.isFinite(rawEvalInterval) && rawEvalInterval >= 0 ? rawEvalInterval : 60 * 1000,
+    alertTimeoutMs: Number.isFinite(rawAlertTimeout) && rawAlertTimeout > 0 ? rawAlertTimeout : 10_000,
     fetchFn: opts.fetchFn ?? globalThis.fetch,
     now: opts.now ?? (() => Date.now()),
   };
