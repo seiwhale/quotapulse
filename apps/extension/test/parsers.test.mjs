@@ -323,3 +323,118 @@ test('MV3 manifest and sources never declare or reference chrome.cookies', () =>
     );
   }
 });
+
+test('extractUsageFromText parses standalone, prefixed used, and prefixed remaining percentages', () => {
+  const standalone = extractUsageFromText(
+    'claude',
+    'Current session\n42%\nResets in 1h',
+    NOW_ISO,
+  );
+  assert.ok(standalone);
+  assert.equal(standalone.windows[0].usedPercent, 42);
+
+  const prefixedUsed = extractUsageFromText(
+    'claude',
+    'Current session\nUsed: 42%\nResets in 1h',
+    NOW_ISO,
+  );
+  assert.ok(prefixedUsed);
+  assert.equal(prefixedUsed.windows[0].usedPercent, 42);
+
+  const prefixedRemaining = extractUsageFromText(
+    'openai_codex',
+    '5-hour usage limit\nRemaining: 72%\nResets in 2h\n\nWeekly usage limit\nLeft: 30%\nResets Mon 00:00 UTC',
+    NOW_ISO,
+  );
+  assert.ok(prefixedRemaining);
+  assert.equal(prefixedRemaining.windows.length, 2);
+  assert.equal(prefixedRemaining.windows[0].usedPercent, 28);
+  assert.equal(prefixedRemaining.windows[1].usedPercent, 70);
+});
+
+test('popup.js requests optional host permission before any await in handleSiteToggle', () => {
+  const popupSrc = fs.readFileSync(path.join(EXTENSION_ROOT, 'src/popup.js'), 'utf8');
+  const fnStart = popupSrc.indexOf('async function handleSiteToggle');
+  assert.ok(fnStart !== -1);
+  const fnBody = popupSrc
+    .slice(fnStart, popupSrc.indexOf('saveBtn.addEventListener'))
+    .replace(/\/\/[^\n]*/g, '');
+  const firstAwait = fnBody.match(/\bawait\s+([a-zA-Z0-9_.]+)/);
+  assert.ok(firstAwait);
+  assert.equal(firstAwait[1], 'chrome.permissions.request');
+  assert.equal(fnBody.includes('toggle.disabled = true'), true);
+  assert.equal(fnBody.includes('toggle.disabled = false'), true);
+});
+
+test('background.js serializes concurrent syncRegisteredScripts and catches onMessage errors', async () => {
+  let messageListener = null;
+  const registered = new Map();
+  let registerCalls = 0;
+  let shouldFailGetScripts = false;
+
+  globalThis.chrome = {
+    runtime: {
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+      onMessage: { addListener(fn) { messageListener = fn; } },
+    },
+    storage: {
+      local: {
+        async get(defaults) {
+          return { ...defaults, enabledSites: { claude: true } };
+        },
+        async set() {},
+      },
+    },
+    permissions: {
+      async contains() { return true; },
+    },
+    scripting: {
+      async getRegisteredContentScripts() {
+        await new Promise((r) => setTimeout(r, 10));
+        if (shouldFailGetScripts) throw new Error('scripting unavailable');
+        return [...registered.values()];
+      },
+      async registerContentScripts(scripts) {
+        registerCalls += 1;
+        for (const s of scripts) {
+          if (registered.has(s.id)) throw new Error(`Duplicate script ID: ${s.id}`);
+          registered.set(s.id, s);
+        }
+      },
+      async unregisterContentScripts({ ids }) {
+        for (const id of ids) registered.delete(id);
+      },
+    },
+  };
+
+  try {
+    await import(`../src/background.js?test=${Date.now()}`);
+    assert.ok(messageListener);
+
+    const send = (msg) =>
+      new Promise((resolve) => {
+        const asyncFlag = messageListener(msg, {}, resolve);
+        assert.equal(asyncFlag, true);
+      });
+
+    const [r1, r2] = await Promise.all([
+      send({ type: 'QUOTAPULSE_SYNC_SCRIPTS' }),
+      send({ type: 'QUOTAPULSE_SYNC_SCRIPTS' }),
+    ]);
+    assert.deepEqual(r1, { ok: true });
+    assert.deepEqual(r2, { ok: true });
+    assert.equal(registerCalls, 1);
+
+    shouldFailGetScripts = true;
+    const errResp = await send({ type: 'QUOTAPULSE_SYNC_SCRIPTS' });
+    assert.equal(errResp.ok, false);
+    assert.match(errResp.message, /scripting unavailable/);
+
+    shouldFailGetScripts = false;
+    const recovered = await send({ type: 'QUOTAPULSE_SYNC_SCRIPTS' });
+    assert.deepEqual(recovered, { ok: true });
+  } finally {
+    delete globalThis.chrome;
+  }
+});

@@ -37,7 +37,15 @@ async function saveLastStatus(status) {
   });
 }
 
-async function syncRegisteredScripts() {
+let syncQueue = Promise.resolve();
+
+function syncRegisteredScripts() {
+  const run = syncQueue.then(() => syncRegisteredScriptsImpl());
+  syncQueue = run.catch(() => {});
+  return run;
+}
+
+async function syncRegisteredScriptsImpl() {
   if (!chrome.scripting || !chrome.permissions) return;
   const { enabledSites } = await loadSettings();
   const existing = await chrome.scripting.getRegisteredContentScripts();
@@ -208,32 +216,40 @@ async function captureActiveTab() {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  void syncRegisteredScripts();
+  void syncRegisteredScripts().catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  void syncRegisteredScripts();
+  void syncRegisteredScripts().catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message.type !== 'string') return false;
+
+  const handleError = (err) => {
+    sendResponse({ ok: false, message: err?.message ?? 'Internal error' });
+  };
 
   if (message.type === 'QUOTAPULSE_PAGE_TEXT') {
     captureAndPush({
       url: message.url,
       text: message.text,
       trigger: message.trigger || 'passive',
-    }).then(sendResponse);
+    })
+      .then(sendResponse)
+      .catch(handleError);
     return true;
   }
 
   if (message.type === 'QUOTAPULSE_CAPTURE_ACTIVE_TAB') {
-    captureActiveTab().then(sendResponse);
+    captureActiveTab().then(sendResponse).catch(handleError);
     return true;
   }
 
   if (message.type === 'QUOTAPULSE_SYNC_SCRIPTS') {
-    syncRegisteredScripts().then(() => sendResponse({ ok: true }));
+    syncRegisteredScripts()
+      .then(() => sendResponse({ ok: true }))
+      .catch(handleError);
     return true;
   }
 

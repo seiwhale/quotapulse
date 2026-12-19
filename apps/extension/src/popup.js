@@ -42,28 +42,48 @@ async function renderSites(enabledSites) {
 }
 
 async function handleSiteToggle(site, toggle) {
-  const { enabledSites = {} } = await chrome.storage.local.get({ enabledSites: {} });
-  if (toggle.checked) {
-    const granted = await chrome.permissions.request({ origins: [site.origin] });
-    if (!granted) {
-      toggle.checked = false;
-      setStatus(`Permission denied for ${site.label}.`, 'err');
-      return;
+  const enabling = toggle.checked;
+  toggle.disabled = true;
+  try {
+    if (enabling) {
+      // Request optional host permission BEFORE any await to preserve user-gesture activation.
+      let granted = false;
+      try {
+        granted = await chrome.permissions.request({ origins: [site.origin] });
+      } catch {
+        granted = false;
+      }
+      if (!granted) {
+        toggle.checked = false;
+        setStatus(`Permission denied for ${site.label}.`, 'err');
+        return;
+      }
+      const { enabledSites = {} } = await chrome.storage.local.get({ enabledSites: {} });
+      enabledSites[site.id] = true;
+      await chrome.storage.local.set({ enabledSites });
+      const syncResult = await chrome.runtime.sendMessage({ type: 'QUOTAPULSE_SYNC_SCRIPTS' });
+      if (syncResult && syncResult.ok === false) {
+        setStatus(syncResult.message || `Failed to register script for ${site.label}.`, 'err');
+        return;
+      }
+      setStatus(`Enabled passive capture for ${site.label}.`, 'ok');
+    } else {
+      const { enabledSites = {} } = await chrome.storage.local.get({ enabledSites: {} });
+      enabledSites[site.id] = false;
+      await chrome.storage.local.set({ enabledSites });
+      await chrome.runtime.sendMessage({ type: 'QUOTAPULSE_SYNC_SCRIPTS' });
+      try {
+        await chrome.permissions.remove({ origins: [site.origin] });
+      } catch {
+        // Ignore if permission was already revoked.
+      }
+      setStatus(`Disabled passive capture for ${site.label}.`);
     }
-    enabledSites[site.id] = true;
-    await chrome.storage.local.set({ enabledSites });
-    await chrome.runtime.sendMessage({ type: 'QUOTAPULSE_SYNC_SCRIPTS' });
-    setStatus(`Enabled passive capture for ${site.label}.`, 'ok');
-  } else {
-    enabledSites[site.id] = false;
-    await chrome.storage.local.set({ enabledSites });
-    await chrome.runtime.sendMessage({ type: 'QUOTAPULSE_SYNC_SCRIPTS' });
-    try {
-      await chrome.permissions.remove({ origins: [site.origin] });
-    } catch {
-      // Ignore if permission was already revoked.
-    }
-    setStatus(`Disabled passive capture for ${site.label}.`);
+  } catch (err) {
+    if (enabling) toggle.checked = false;
+    setStatus(err instanceof Error ? err.message : 'Failed to update site setting.', 'err');
+  } finally {
+    toggle.disabled = false;
   }
 }
 

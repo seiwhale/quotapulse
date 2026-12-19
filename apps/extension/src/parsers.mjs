@@ -272,8 +272,10 @@ function parseNumber(raw) {
 
 function extractMetricFromLines(lines) {
   for (const line of lines) {
-    // Remaining percentage: "72% remaining" / "72% left"
-    const remPct = line.match(/(\d+(?:\.\d+)?)\s*%\s*(?:remaining|left)\b/i);
+    // Remaining percentage: "72% remaining" / "72% left" / "Remaining: 72%" / "Left: 30%"
+    const remPct =
+      line.match(/(\d+(?:\.\d+)?)\s*%\s*(?:remaining|left)\b/i) ||
+      line.match(/\b(?:remaining|left)\s*[:=-]?\s*(\d+(?:\.\d+)?)\s*%/i);
     if (remPct) {
       const remaining = parseNumber(remPct[1]);
       if (!Number.isNaN(remaining) && remaining >= 0 && remaining <= 100) {
@@ -283,7 +285,7 @@ function extractMetricFromLines(lines) {
 
     // Used percentage: "42% used" / "Used: 42%" / standalone "42%"
     const usedPct =
-      line.match(/(\d+(?:\.\d+)?)\s*%\s*(?:used|consumed|utilized)?\b/i);
+      line.match(/(\d+(?:\.\d+)?)\s*%(?:\s*(?:used|consumed|utilized)\b)?/i);
     if (usedPct) {
       const used = parseNumber(usedPct[1]);
       if (!Number.isNaN(used) && used >= 0 && used <= 100) {
