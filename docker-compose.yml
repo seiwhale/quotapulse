@@ -1,0 +1,56 @@
+services:
+  server:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+    image: quotapulse-server:latest
+    container_name: quotapulse-server
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8787}:8787"
+    environment:
+      NODE_ENV: production
+      HOST: ${HOST:-0.0.0.0}
+      PORT: 8787
+      DB_PATH: ${DB_PATH:-/data/quotapulse.sqlite}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (e.g. openssl rand -hex 32)}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-open}
+      SERVER_INVITE_CODE: ${SERVER_INVITE_CODE:-}
+      PAIRING_TTL_MS: ${PAIRING_TTL_MS:-300000}
+      JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-2592000}
+      ALERT_EVALUATE_INTERVAL_MS: ${ALERT_EVALUATE_INTERVAL_MS:-60000}
+      ALERT_TIMEOUT_MS: ${ALERT_TIMEOUT_MS:-10000}
+    volumes:
+      - quotapulse_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Optional self-hosted ntfy relay for zero-credential mobile/desktop push alerts.
+  # Start with: docker compose --profile ntfy up -d
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: quotapulse-ntfy
+    profiles: ["ntfy"]
+    restart: unless-stopped
+    command: ["serve"]
+    ports:
+      - "${NTFY_PORT:-8090}:80"
+    environment:
+      TZ: ${TZ:-UTC}
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+    volumes:
+      - ntfy_cache:/var/cache/ntfy
+
+volumes:
+  quotapulse_data:
+  ntfy_cache:

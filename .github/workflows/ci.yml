@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-packages:
+    name: Catalog, Extension, Server & Live Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm --prefix apps/server ci
+
+      - name: Run catalog, extension, server checks & live E2E smoke test
+        run: bash scripts/verify-all.sh --node-only
+
+  flutter-client:
+    name: Flutter Client Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dart/Flutter dependencies
+        working-directory: apps/client
+        run: flutter --suppress-analytics pub get
+
+      - name: Run Flutter analyze & unit/widget tests
+        run: bash scripts/verify-all.sh --flutter-only
