@@ -1,0 +1,805 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-19",
+  "providers": [
+    {
+      "id": "claude",
+      "name": "Claude / Claude Code",
+      "category": "frontier",
+      "usageUrl": "https://claude.ai/settings/usage",
+      "supportedSources": ["official_cli", "official_api", "browser_ext", "manual_clock"],
+      "sourceNotes": "Claude Code official statusLine stdin JSON for personal usage; Anthropic Admin Usage/Cost API for orgs; passive MV3 browser extension for web usage page.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "max",
+          "name": "Max (5x)",
+          "monthlyPriceUsd": 100,
+          "currency": "USD",
+          "billingUnit": "account",
+          "notes": "5x Pro capacity across 5-hour rolling and fixed weekly windows.",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "ultra",
+          "name": "Ultra (10x)",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "waivedWindows": ["five_hour"],
+          "notes": "Waives the 5-hour rolling cap and provides 10x weekly capacity.",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "team_standard",
+          "name": "Team Standard",
+          "monthlyPriceUsd": 25,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "team_premium",
+          "name": "Team Premium",
+          "monthlyPriceUsd": 125,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai_codex",
+      "name": "OpenAI ChatGPT / Codex",
+      "category": "frontier",
+      "usageUrl": "https://chatgpt.com/codex/settings/usage",
+      "supportedSources": ["official_cli", "official_api", "browser_ext", "manual_clock"],
+      "sourceNotes": "Codex CLI local JSON-RPC (`codex -s read-only -a never app-server` -> account/rateLimits/read); OpenAI Org Usage/Costs API; passive MV3 browser extension.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "go",
+          "name": "Go",
+          "monthlyPriceUsd": 8,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "plus",
+          "name": "Plus",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            {
+              "windowKey": "five_hour",
+              "windowType": "rolling_from_first_use",
+              "durationHours": 5,
+              "rolloverMonths": 0,
+              "unit": "percent",
+              "speedMultipliers": [
+                { "label": "Fast", "minMultiplier": 2, "maxMultiplier": 2.5 },
+                { "label": "Ultrafast", "minMultiplier": 6, "maxMultiplier": 8 }
+              ]
+            },
+            {
+              "windowKey": "weekly",
+              "windowType": "fixed_weekly_anchor",
+              "rolloverMonths": 0,
+              "unit": "percent",
+              "speedMultipliers": [
+                { "label": "Fast", "minMultiplier": 2, "maxMultiplier": 2.5 },
+                { "label": "Ultrafast", "minMultiplier": 6, "maxMultiplier": 8 }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "waivedWindows": ["five_hour"],
+          "notes": "Waives the 5-hour rolling cap; subject to weekly capacity pool and Fast/Ultrafast multipliers.",
+          "windows": [
+            {
+              "windowKey": "weekly",
+              "windowType": "fixed_weekly_anchor",
+              "rolloverMonths": 0,
+              "unit": "percent",
+              "speedMultipliers": [
+                { "label": "Fast", "minMultiplier": 2, "maxMultiplier": 2.5 },
+                { "label": "Ultrafast", "minMultiplier": 6, "maxMultiplier": 8 }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "business",
+          "name": "Business",
+          "monthlyPriceUsd": 25,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            {
+              "windowKey": "five_hour",
+              "windowType": "rolling_from_first_use",
+              "durationHours": 5,
+              "rolloverMonths": 0,
+              "unit": "percent",
+              "speedMultipliers": [
+                { "label": "Fast", "minMultiplier": 2, "maxMultiplier": 2.5 },
+                { "label": "Ultrafast", "minMultiplier": 6, "maxMultiplier": 8 }
+              ]
+            },
+            {
+              "windowKey": "weekly",
+              "windowType": "fixed_weekly_anchor",
+              "rolloverMonths": 0,
+              "unit": "percent",
+              "speedMultipliers": [
+                { "label": "Fast", "minMultiplier": 2, "maxMultiplier": 2.5 },
+                { "label": "Ultrafast", "minMultiplier": 6, "maxMultiplier": 8 }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "google_gemini",
+      "name": "Google Gemini / Antigravity / Jules",
+      "category": "frontier",
+      "usageUrl": "https://gemini.google.com/",
+      "supportedSources": ["official_cli", "browser_ext", "manual_clock"],
+      "sourceNotes": "Antigravity official CLI (`agy usage --json` & statusLine); consumer Gemini CLI OAuth was shut down June 18, 2026 and Antigravity Terms Section 6 forbids OAuth token extraction.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "jules_daily", "windowType": "rolling_from_first_use", "durationHours": 24, "rolloverMonths": 0, "unit": "tasks", "includedAmount": 15 },
+            { "windowKey": "code_assist_daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "ai_plus",
+          "name": "Google AI Plus",
+          "monthlyPriceUsd": 4.99,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "jules_daily", "windowType": "rolling_from_first_use", "durationHours": 24, "rolloverMonths": 0, "unit": "tasks" },
+            { "windowKey": "code_assist_daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "ai_pro",
+          "name": "Google AI Pro",
+          "monthlyPriceUsd": 19.99,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "jules_daily", "windowType": "rolling_from_first_use", "durationHours": 24, "rolloverMonths": 0, "unit": "tasks", "includedAmount": 100 },
+            { "windowKey": "code_assist_daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "ai_ultra_5x",
+          "name": "Google AI Ultra (5x)",
+          "monthlyPriceUsd": 99.99,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "jules_daily", "windowType": "rolling_from_first_use", "durationHours": 24, "rolloverMonths": 0, "unit": "tasks" },
+            { "windowKey": "code_assist_daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "ai_ultra_20x",
+          "name": "Google AI Ultra (20x)",
+          "monthlyPriceUsd": 199.99,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "five_hour", "windowType": "rolling_from_first_use", "durationHours": 5, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "jules_daily", "windowType": "rolling_from_first_use", "durationHours": 24, "rolloverMonths": 0, "unit": "tasks", "includedAmount": 300 },
+            { "windowKey": "code_assist_daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "percent" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "grok_build",
+      "name": "Grok Build / Cursor",
+      "category": "coding_ide",
+      "usageUrl": "https://grok.com/dashboard/usage",
+      "supportedSources": ["official_api", "browser_ext", "manual_clock"],
+      "sourceNotes": "Grok Build Teams Admin API (`POST /teams/spend`) for team spend; passive MV3 browser extension for dashboard usage.",
+      "tiers": [
+        {
+          "id": "x_sub_plus",
+          "name": "X Sub Plus",
+          "monthlyPriceUsd": 8,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "x_sub_premium",
+          "name": "X Sub Premium",
+          "monthlyPriceUsd": 30,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "x_sub_super",
+          "name": "X Sub Super",
+          "monthlyPriceUsd": 100,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "x_sub_ultra",
+          "name": "X Sub Ultra",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "legacy_cursor_pro",
+          "name": "Legacy Cursor Pro",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "legacy_cursor_pro_plus",
+          "name": "Legacy Cursor Pro+",
+          "monthlyPriceUsd": 60,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "legacy_cursor_ultra",
+          "name": "Legacy Cursor Ultra",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "github_copilot",
+      "name": "GitHub Copilot",
+      "category": "coding_ide",
+      "usageUrl": "https://github.com/settings/copilot",
+      "supportedSources": ["official_api", "manual_clock"],
+      "sourceNotes": "GitHub Billing Usage REST API (`GET /users/{user}/settings/billing/premium_request/usage` or org endpoint) with read-only PAT. June 2026 AI Credits model ($0.01/credit); legacy annual plans may still reset on calendar 1st.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_calendar_first", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits" }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 10,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 1500 }
+          ]
+        },
+        {
+          "id": "pro_plus",
+          "name": "Pro+",
+          "monthlyPriceUsd": 39,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 7000 }
+          ]
+        },
+        {
+          "id": "max",
+          "name": "Max",
+          "monthlyPriceUsd": 100,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 20000 }
+          ]
+        },
+        {
+          "id": "business",
+          "name": "Business",
+          "monthlyPriceUsd": 19,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 1900 }
+          ]
+        },
+        {
+          "id": "enterprise",
+          "name": "Enterprise",
+          "monthlyPriceUsd": 39,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 3900 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "devin",
+      "name": "Devin & Devin Desktop",
+      "category": "coding_ide",
+      "usageUrl": "https://app.devin.ai/",
+      "supportedSources": ["browser_ext", "manual_clock"],
+      "sourceNotes": "Formerly Windsurf; passive MV3 browser extension for app.devin.ai usage page or manual subscription clock.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "percent" },
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "max",
+          "name": "Max",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "teams",
+          "name": "Teams",
+          "monthlyPriceUsd": 80,
+          "currency": "USD",
+          "billingUnit": "account",
+          "notes": "Flat team plan pricing.",
+          "windows": [
+            { "windowKey": "weekly", "windowType": "fixed_weekly_anchor", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "enterprise",
+          "name": "Enterprise",
+          "monthlyPriceUsd": null,
+          "currency": "USD",
+          "billingUnit": "contract",
+          "notes": "Custom enterprise contract with monthly ACU allocation resetting on contract billing day.",
+          "windows": [
+            { "windowKey": "monthly_acu", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "acu" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aws_kiro",
+      "name": "AWS Kiro",
+      "category": "coding_ide",
+      "usageUrl": "https://kiro.dev/",
+      "supportedSources": ["manual_clock"],
+      "sourceNotes": "Resets on the 1st of every calendar month at 00:00 UTC with no base rollover; optional add-on credit packs carry 12-month validity.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_calendar_first", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 50 }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_calendar_first", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 1000 }
+          ]
+        },
+        {
+          "id": "pro_plus",
+          "name": "Pro+",
+          "monthlyPriceUsd": 40,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_calendar_first", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 2000 }
+          ]
+        },
+        {
+          "id": "pro_max",
+          "name": "Pro Max",
+          "monthlyPriceUsd": 100,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_calendar_first", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 5000 }
+          ]
+        },
+        {
+          "id": "power",
+          "name": "Power",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_calendar_first", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 10000 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "manus",
+      "name": "Manus",
+      "category": "general_agent",
+      "usageUrl": "https://manus.im/",
+      "supportedSources": ["browser_ext", "manual_clock"],
+      "sourceNotes": "Daily refresh bucket resets at 00:00 UTC (non-rollover) alongside monthly billing-day credit allocation.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 300, "monthlyCap": 1500 }
+          ]
+        },
+        {
+          "id": "pro_20",
+          "name": "Pro 20",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 300 },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 4000 }
+          ]
+        },
+        {
+          "id": "pro_40",
+          "name": "Pro 40",
+          "monthlyPriceUsd": 40,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 300 },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits", "includedAmount": 8000 }
+          ]
+        },
+        {
+          "id": "team",
+          "name": "Team",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 300 },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "credits" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lovable",
+      "name": "Lovable",
+      "category": "general_agent",
+      "usageUrl": "https://lovable.dev/",
+      "supportedSources": ["browser_ext", "manual_clock"],
+      "sourceNotes": "Combines daily 00:00 UTC credits, Monday 00:00 UTC weekly simulation cap, and monthly billing-day credits with 1-month rollover on paid plans.",
+      "tiers": [
+        {
+          "id": "free",
+          "name": "Free",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 5, "monthlyCap": 30 },
+            { "windowKey": "weekly_sim", "windowType": "fixed_weekly_anchor", "resetDayOfWeek": 1, "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits" }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 25,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 5 },
+            { "windowKey": "weekly_sim", "windowType": "fixed_weekly_anchor", "resetDayOfWeek": 1, "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits" },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 1, "unit": "credits", "includedAmount": 100 }
+          ]
+        },
+        {
+          "id": "business",
+          "name": "Business",
+          "monthlyPriceUsd": 50,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits", "includedAmount": 5 },
+            { "windowKey": "weekly_sim", "windowType": "fixed_weekly_anchor", "resetDayOfWeek": 1, "resetUtcHour": 0, "rolloverMonths": 0, "unit": "credits" },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 1, "unit": "credits", "includedAmount": 100 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "replit",
+      "name": "Replit Agent",
+      "category": "general_agent",
+      "usageUrl": "https://replit.com/settings/usage",
+      "supportedSources": ["browser_ext", "manual_clock"],
+      "sourceNotes": "Monthly billing-day USD credit pool; Pro plan rolls unused credits forward for up to 2 months.",
+      "tiers": [
+        {
+          "id": "core",
+          "name": "Core",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd" }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 40,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 2, "unit": "usd" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "augment_code",
+      "name": "Augment Code",
+      "category": "coding_ide",
+      "usageUrl": "https://www.augmentcode.com/",
+      "supportedSources": ["manual_clock"],
+      "sourceNotes": "Monthly billing-day USD usage pool with zero rollover.",
+      "tiers": [
+        {
+          "id": "standard",
+          "name": "Standard",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd", "includedAmount": 20 }
+          ]
+        },
+        {
+          "id": "business",
+          "name": "Business",
+          "monthlyPriceUsd": 100,
+          "currency": "USD",
+          "billingUnit": "seat",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd", "includedAmount": 100 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory",
+      "name": "Factory",
+      "category": "coding_ide",
+      "usageUrl": "https://factory.com/",
+      "supportedSources": ["manual_clock"],
+      "sourceNotes": "Monthly billing-day capacity tiers with zero rollover.",
+      "tiers": [
+        {
+          "id": "free_byok",
+          "name": "Free BYOK",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "pro",
+          "name": "Pro",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "plus",
+          "name": "Plus (5x)",
+          "monthlyPriceUsd": 100,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        },
+        {
+          "id": "max",
+          "name": "Max (10x)",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "percent" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "amp",
+      "name": "Amp",
+      "category": "coding_ide",
+      "usageUrl": "https://ampcode.com/",
+      "supportedSources": ["manual_clock"],
+      "sourceNotes": "Combines daily 00:00 UTC upload limit with monthly billing-day USD credit pool.",
+      "tiers": [
+        {
+          "id": "hobby",
+          "name": "Hobby (PAYG)",
+          "monthlyPriceUsd": 0,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily_uploads", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "uploads" },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd" }
+          ]
+        },
+        {
+          "id": "megawatt_20",
+          "name": "Megawatt 20",
+          "monthlyPriceUsd": 20,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily_uploads", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "uploads" },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd", "includedAmount": 20 }
+          ]
+        },
+        {
+          "id": "megawatt_50",
+          "name": "Megawatt 50",
+          "monthlyPriceUsd": 50,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily_uploads", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "uploads" },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd" }
+          ]
+        },
+        {
+          "id": "gigawatt",
+          "name": "Gigawatt",
+          "monthlyPriceUsd": 200,
+          "currency": "USD",
+          "billingUnit": "account",
+          "windows": [
+            { "windowKey": "daily_uploads", "windowType": "daily_utc", "resetUtcHour": 0, "rolloverMonths": 0, "unit": "uploads" },
+            { "windowKey": "monthly", "windowType": "monthly_billing_day", "rolloverMonths": 0, "unit": "usd" }
+          ]
+        }
+      ]
+    }
+  ]
+}

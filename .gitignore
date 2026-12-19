@@ -1,0 +1,42 @@
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Node / TypeScript
+node_modules/
+dist/
+coverage/
+*.log
+npm-debug.log*
+.env
+.env.local
+.env.*.local
+
+# SQLite local DBs
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Flutter / Dart
+apps/client/.dart_tool/
+apps/client/.packages
+apps/client/build/
+apps/client/.flutter-plugins
+apps/client/.flutter-plugins-dependencies
+apps/client/ios/Pods/
+apps/client/macos/Pods/
+apps/client/android/.gradle/
+apps/client/android/local.properties
+
+# Browser Extension build artifacts
+apps/extension/dist/
+apps/extension/*.zip
+
+# SDD / Local Agent Scratch
+.superpowers/

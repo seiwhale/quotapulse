@@ -1,0 +1,19 @@
+{
+  "name": "@quotapulse/catalog",
+  "version": "1.0.0",
+  "description": "Declarative provider catalog and JSON schema validator for AI Agent subscription quota and reset rules",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./validate.mjs",
+    "./providers.json": "./providers.json",
+    "./schema.json": "./schema.json"
+  },
+  "scripts": {
+    "validate": "node ./validate.mjs",
+    "test": "node --test ./catalog.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
