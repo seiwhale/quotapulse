@@ -11,6 +11,8 @@ export interface ServerConfig {
   serverInviteCode?: string;
   pairingTtlMs: number;
   jwtTtlSeconds: number;
+  alertEvaluateIntervalMs: number;
+  fetchFn: typeof fetch;
   now: () => number;
 }
 
@@ -21,6 +23,8 @@ export interface CreateAppOptions {
   serverInviteCode?: string;
   pairingTtlMs?: number;
   jwtTtlSeconds?: number;
+  alertEvaluateIntervalMs?: number;
+  fetchFn?: typeof fetch;
   now?: () => number;
 }
 
@@ -34,6 +38,9 @@ export function resolveConfig(opts: CreateAppOptions = {}): ServerConfig {
     opts.pairingTtlMs ?? Number.parseInt(process.env.PAIRING_TTL_MS ?? String(5 * 60 * 1000), 10);
   const jwtTtlSeconds =
     opts.jwtTtlSeconds ?? Number.parseInt(process.env.JWT_TTL_SECONDS ?? String(30 * 24 * 3600), 10);
+  const rawEvalInterval =
+    opts.alertEvaluateIntervalMs ??
+    Number.parseInt(process.env.ALERT_EVALUATE_INTERVAL_MS ?? String(60 * 1000), 10);
 
   return {
     port: Number.isFinite(port) && port > 0 ? port : 8787,
@@ -44,6 +51,8 @@ export function resolveConfig(opts: CreateAppOptions = {}): ServerConfig {
     serverInviteCode: opts.serverInviteCode ?? process.env.SERVER_INVITE_CODE,
     pairingTtlMs: Number.isFinite(pairingTtlMs) && pairingTtlMs > 0 ? pairingTtlMs : 5 * 60 * 1000,
     jwtTtlSeconds: Number.isFinite(jwtTtlSeconds) && jwtTtlSeconds > 0 ? jwtTtlSeconds : 30 * 24 * 3600,
+    alertEvaluateIntervalMs: Number.isFinite(rawEvalInterval) && rawEvalInterval >= 0 ? rawEvalInterval : 60 * 1000,
+    fetchFn: opts.fetchFn ?? globalThis.fetch,
     now: opts.now ?? (() => Date.now()),
   };
 }

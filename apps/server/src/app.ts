@@ -1,14 +1,19 @@
 import { Hono } from 'hono';
 import { resolveConfig, type CreateAppOptions, type ServerConfig } from './config.js';
 import { openDatabase, type ServerDatabase } from './db/database.js';
+import { createAlertRoutes } from './routes/alerts.js';
 import { createAuthRoutes } from './routes/auth.js';
+import { createBoardRoutes } from './routes/board.js';
 import { createSyncRoutes } from './routes/sync.js';
+import { createTeamRoutes } from './routes/teams.js';
 import { ForbiddenKeyError } from './security/sanitize.js';
+import { AlertDispatcher } from './services/alert-dispatcher.js';
 
 export interface AppInstance {
   app: Hono;
   db: ServerDatabase;
   config: ServerConfig;
+  alertDispatcher: AlertDispatcher;
   close(): void;
 }
 
@@ -16,6 +21,10 @@ export function createApp(opts?: CreateAppOptions): AppInstance {
   const config = resolveConfig(opts);
   const db = openDatabase(config.dbPath);
   const app = new Hono();
+  const alertDispatcher = new AlertDispatcher(db, {
+    now: config.now,
+    fetchFn: config.fetchFn,
+  });
 
   app.onError((err, c) => {
     if (err instanceof ForbiddenKeyError) {
@@ -33,15 +42,34 @@ export function createApp(opts?: CreateAppOptions): AppInstance {
 
   app.route('/', createAuthRoutes(db, config));
   app.route('/', createSyncRoutes(db, config));
+  app.route('/', createTeamRoutes(db, config));
+  app.route('/', createAlertRoutes(db, config, alertDispatcher));
+  app.route('/', createBoardRoutes(db));
 
   let closed = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  if (config.alertEvaluateIntervalMs > 0) {
+    timer = setInterval(() => {
+      if (closed) return;
+      void alertDispatcher.evaluateAll().catch(() => {
+        // Swallow background alert evaluator errors so the timer loop stays resilient
+      });
+    }, config.alertEvaluateIntervalMs);
+    timer.unref?.();
+  }
+
   return {
     app,
     db,
     config,
+    alertDispatcher,
     close() {
       if (!closed) {
         closed = true;
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
         db.close();
       }
     },

@@ -85,3 +85,97 @@ CREATE TABLE IF NOT EXISTS usage_history (
 
 CREATE INDEX IF NOT EXISTS idx_usage_history_lookup
   ON usage_history(user_id, subscription_id, window_key, captured_at);
+
+CREATE INDEX IF NOT EXISTS idx_subscriptions_share_to_team
+  ON subscriptions(share_to_team_id);
+
+CREATE TABLE IF NOT EXISTS team_workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  invite_code_hash TEXT NOT NULL UNIQUE,
+  readonly_token_hash TEXT NOT NULL UNIQUE,
+  monthly_budget_usd REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'USD',
+  created_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS team_members (
+  workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+  joined_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_members_user_id
+  ON team_members(user_id);
+
+CREATE TABLE IF NOT EXISTS team_pool_snapshots (
+  id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+  provider_id TEXT NOT NULL,
+  pool_label TEXT NOT NULL DEFAULT '',
+  used_usd REAL,
+  budget_usd REAL,
+  used_percent REAL,
+  used_credits REAL,
+  total_credits REAL,
+  resets_at TEXT,
+  provenance TEXT NOT NULL DEFAULT 'official_api',
+  captured_at TEXT NOT NULL,
+  submitted_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  server_updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_pool_snapshots_workspace
+  ON team_pool_snapshots(workspace_id, provider_id, captured_at);
+
+CREATE TABLE IF NOT EXISTS alert_channels (
+  id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  channel_type TEXT NOT NULL CHECK (channel_type IN ('ntfy', 'gotify', 'webhook', 'fcm', 'apns')),
+  name TEXT,
+  url TEXT NOT NULL,
+  topic TEXT,
+  headers_json TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_channels_user_id
+  ON alert_channels(user_id);
+
+CREATE TABLE IF NOT EXISTS team_webhooks (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+  channel_type TEXT NOT NULL CHECK (channel_type IN ('slack', 'feishu', 'dingtalk', 'discord', 'generic')),
+  name TEXT,
+  url TEXT NOT NULL,
+  events_json TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_webhooks_workspace_id
+  ON team_webhooks(workspace_id);
+
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+  dedup_key TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  channel_type TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('sent', 'failed')),
+  http_status INTEGER,
+  error_message TEXT,
+  sent_at TEXT NOT NULL
+);

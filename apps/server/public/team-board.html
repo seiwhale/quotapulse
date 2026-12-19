@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuotaPulse — Team Board</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #e2e6ec;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #2563eb;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --crit: #dc2626;
+      --bar-bg: #e5e7eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0f17;
+        --surface: #131a26;
+        --border: #222c3e;
+        --text: #f3f4f6;
+        --muted: #9ca3af;
+        --accent: #60a5fa;
+        --ok: #22c55e;
+        --warn: #f59e0b;
+        --crit: #ef4444;
+        --bar-bg: #1f2937;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1080px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+    h1 { font-size: 1.4rem; margin: 0; }
+    h2 { font-size: 1.05rem; margin: 24px 0 12px; }
+    .subtitle { color: var(--muted); font-size: 0.875rem; }
+    .token-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    input[type="password"], input[type="text"] {
+      flex: 1; min-width: 220px; padding: 9px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 0.9rem;
+    }
+    button {
+      padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; font-size: 0.875rem;
+    }
+    button.secondary { background: var(--surface); color: var(--text); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .kpi-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    .bar { height: 8px; background: var(--bar-bg); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+    .bar-fill { height: 100%; border-radius: 999px; background: var(--ok); transition: width 0.25s ease; }
+    .bar-fill.warn { background: var(--warn); }
+    .bar-fill.crit { background: var(--crit); }
+    table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 0.875rem; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); }
+    .error-box { padding: 12px 16px; border-radius: 10px; border: 1px solid var(--crit); color: var(--crit); background: var(--surface); margin-bottom: 16px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 id="board-title">QuotaPulse Team Board</h1>
+        <div class="subtitle" id="board-meta">Read-only workspace quota &amp; budget overview</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button id="refresh-btn" class="secondary" type="button">Refresh</button>
+      </div>
+    </header>
+    <form id="token-form" class="token-bar">
+      <input id="token-input" type="password" placeholder="Paste read-only board token (qp_ro_...)" autocomplete="off" />
+      <button type="submit">Load Board</button>
+    </form>
+    <div id="error-box" class="error-box hidden"></div>
+    <main id="dashboard" class="hidden"></main>
+  </div>
+  <script>
+    (function () {
+      const form = document.getElementById('token-form');
+      const tokenInput = document.getElementById('token-input');
+      const refreshBtn = document.getElementById('refresh-btn');
+      const errorBox = document.getElementById('error-box');
+      const dashboard = document.getElementById('dashboard');
+      const boardTitle = document.getElementById('board-title');
+      const boardMeta = document.getElementById('board-meta');
+      let activeToken = new URLSearchParams(window.location.search).get('token') || '';
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
+
+      function makeBar(pct) {
+        const wrap = el('div', 'bar');
+        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        const fill = el('div', 'bar-fill' + (clamped >= 90 ? ' crit' : clamped >= 75 ? ' warn' : ''));
+        fill.style.width = clamped + '%';
+        wrap.appendChild(fill);
+        return wrap;
+      }
+
+      function showError(msg) {
+        errorBox.textContent = msg;
+        errorBox.classList.remove('hidden');
+        dashboard.classList.add('hidden');
+      }
+
+      function renderBoard(data) {
+        errorBox.classList.add('hidden');
+        dashboard.classList.remove('hidden');
+        dashboard.replaceChildren();
+
+        const ws = data.workspace;
+        const agg = data.aggregate;
+        boardTitle.textContent = ws.name + ' — QuotaPulse';
+        boardMeta.textContent = 'Updated ' + new Date().toLocaleTimeString() + ' • Read-only board';
+
+        const kpiGrid = el('div', 'grid');
+        const budgetCard = el('div', 'card');
+        budgetCard.append(
+          el('div', 'kpi-label', 'Monthly Spend / Budget'),
+          el('div', 'kpi-value', '$' + agg.totalSpendUsd.toFixed(2) + (agg.monthlyBudgetUsd > 0 ? ' / $' + agg.monthlyBudgetUsd.toFixed(2) : '')),
+        );
+        if (agg.budgetUsedPercent !== null) {
+          budgetCard.append(el('div', 'subtitle', agg.budgetUsedPercent.toFixed(1) + '% of monthly budget'), makeBar(agg.budgetUsedPercent));
+        }
+
+        const seatsCard = el('div', 'card');
+        seatsCard.append(
+          el('div', 'kpi-label', 'Shared Seats / Members'),
+          el('div', 'kpi-value', agg.sharedSeatCount + ' / ' + agg.memberCount),
+          el('div', 'subtitle', 'High usage (>=80%): ' + agg.highUsageSeatCount),
+        );
+
+        const avgCard = el('div', 'card');
+        avgCard.append(
+          el('div', 'kpi-label', 'Average Peak Usage'),
+          el('div', 'kpi-value', agg.averageUsedPercent !== null ? agg.averageUsedPercent.toFixed(1) + '%' : 'N/A'),
+          el('div', 'subtitle', 'Pool spend: $' + agg.poolUsedUsd.toFixed(2)),
+        );
+
+        kpiGrid.append(budgetCard, seatsCard, avgCard);
+        dashboard.appendChild(kpiGrid);
+
+        if (data.poolSnapshots && data.poolSnapshots.length > 0) {
+          dashboard.appendChild(el('h2', '', 'Team Pool Snapshots'));
+          const table = el('table');
+          const thead = el('thead');
+          const hr = el('tr');
+          ['Provider', 'Pool', 'Spend / Budget', 'Usage', 'Captured'].forEach((h) => hr.appendChild(el('th', '', h)));
+          thead.appendChild(hr);
+          table.appendChild(thead);
+          const tbody = el('tbody');
+          data.poolSnapshots.forEach((p) => {
+            const tr = el('tr');
+            tr.appendChild(el('td', '', p.providerId));
+            tr.appendChild(el('td', '', p.poolLabel || 'Default'));
+            const spendText = p.usedUsd != null ? '$' + p.usedUsd.toFixed(2) + (p.budgetUsd != null ? ' / $' + p.budgetUsd.toFixed(2) : '') : '—';
+            tr.appendChild(el('td', '', spendText));
+            const uTd = el('td');
+            uTd.append(el('span', '', p.usedPercent != null ? p.usedPercent.toFixed(1) + '%' : '—'));
+            if (p.usedPercent != null) uTd.appendChild(makeBar(p.usedPercent));
+            tr.appendChild(uTd);
+            tr.appendChild(el('td', '', new Date(p.capturedAt).toLocaleString()));
+            tbody.appendChild(tr);
+          });
+          table.appendChild(tbody);
+          dashboard.appendChild(table);
+        }
+
+        dashboard.appendChild(el('h2', '', 'Shared Member Seats'));
+        if (!data.seats || data.seats.length === 0) {
+          dashboard.appendChild(el('div', 'card subtitle', 'No shared member seats reported yet.'));
+        } else {
+          const table = el('table');
+          const thead = el('thead');
+          const hr = el('tr');
+          ['Member', 'Provider', 'Tier', 'Windows'].forEach((h) => hr.appendChild(el('th', '', h)));
+          thead.appendChild(hr);
+          table.appendChild(thead);
+          const tbody = el('tbody');
+          data.seats.forEach((s) => {
+            const tr = el('tr');
+            tr.appendChild(el('td', '', s.memberDisplayName));
+            tr.appendChild(el('td', '', s.providerId));
+            tr.appendChild(el('td', '', s.tierId));
+            const wTd = el('td');
+            if (!s.windows || s.windows.length === 0) {
+              wTd.textContent = 'No snapshots';
+            } else {
+              s.windows.forEach((w) => {
+                const row = el('div', 'subtitle', w.windowKey + ': ' + (w.usedPercent != null ? w.usedPercent.toFixed(0) + '%' : '—') + (w.resetsAt ? ' · resets ' + new Date(w.resetsAt).toLocaleTimeString() : ''));
+                wTd.appendChild(row);
+              });
+            }
+            tr.appendChild(wTd);
+            tbody.appendChild(tr);
+          });
+          table.appendChild(tbody);
+          dashboard.appendChild(table);
+        }
+      }
+
+      async function loadBoard() {
+        if (!activeToken) return;
+        try {
+          const res = await fetch('/v1/board/summary?token=' + encodeURIComponent(activeToken), { cache: 'no-store' });
+          const data = await res.json();
+          if (!res.ok) {
+            showError(data.error || 'Failed to load team board (' + res.status + ')');
+            return;
+          }
+          renderBoard(data);
+        } catch (err) {
+          showError('Network error while fetching team board summary.');
+        }
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        activeToken = tokenInput.value.trim();
+        loadBoard();
+      });
+      refreshBtn.addEventListener('click', loadBoard);
+
+      if (activeToken) {
+        tokenInput.value = activeToken;
+        loadBoard();
+      }
+      setInterval(loadBoard, 60000);
+    })();
+  </script>
+</body>
+</html>
