@@ -388,6 +388,111 @@ class TeamSummaryResponse {
   final Map<String, dynamic> raw;
 }
 
+class CreateTeamResult {
+  const CreateTeamResult({
+    required this.workspaceId,
+    required this.name,
+    required this.monthlyBudgetUsd,
+    required this.currency,
+    required this.inviteCode,
+    required this.readonlyToken,
+    required this.role,
+  });
+
+  factory CreateTeamResult.fromJson(Map<String, dynamic> json) {
+    return CreateTeamResult(
+      workspaceId: json['workspaceId'] as String,
+      name: json['name'] as String,
+      monthlyBudgetUsd: (json['monthlyBudgetUsd'] as num?)?.toDouble() ?? 0.0,
+      currency: (json['currency'] as String?) ?? 'USD',
+      inviteCode: json['inviteCode'] as String,
+      readonlyToken: json['readonlyToken'] as String,
+      role: (json['role'] as String?) ?? 'admin',
+    );
+  }
+
+  final String workspaceId;
+  final String name;
+  final double monthlyBudgetUsd;
+  final String currency;
+  final String inviteCode;
+  final String readonlyToken;
+  final String role;
+}
+
+class JoinTeamResult {
+  const JoinTeamResult({
+    required this.workspaceId,
+    required this.name,
+    required this.role,
+    required this.displayName,
+  });
+
+  factory JoinTeamResult.fromJson(Map<String, dynamic> json) {
+    return JoinTeamResult(
+      workspaceId: json['workspaceId'] as String,
+      name: json['name'] as String,
+      role: (json['role'] as String?) ?? 'member',
+      displayName: (json['displayName'] as String?) ?? 'Member',
+    );
+  }
+
+  final String workspaceId;
+  final String name;
+  final String role;
+  final String displayName;
+}
+
+class RotateTeamTokenResult {
+  const RotateTeamTokenResult({
+    required this.workspaceId,
+    required this.readonlyToken,
+    required this.rotatedAt,
+  });
+
+  factory RotateTeamTokenResult.fromJson(Map<String, dynamic> json) {
+    return RotateTeamTokenResult(
+      workspaceId: json['workspaceId'] as String,
+      readonlyToken: json['readonlyToken'] as String,
+      rotatedAt: DateTime.parse(json['rotatedAt'] as String).toUtc(),
+    );
+  }
+
+  final String workspaceId;
+  final String readonlyToken;
+  final DateTime rotatedAt;
+}
+
+class AlertChannelConfig {
+  const AlertChannelConfig({
+    this.id,
+    required this.type,
+    this.name,
+    required this.url,
+    this.topic,
+    this.headers,
+    this.enabled = true,
+  });
+
+  final String? id;
+  final String type;
+  final String? name;
+  final String url;
+  final String? topic;
+  final Map<String, String>? headers;
+  final bool enabled;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        if (id != null) 'id': id,
+        'type': type,
+        if (name != null) 'name': name,
+        'url': url,
+        if (topic != null) 'topic': topic,
+        if (headers != null) 'headers': headers,
+        'enabled': enabled,
+      };
+}
+
 class SyncClient {
   SyncClient({
     required this.baseUrl,
@@ -568,5 +673,74 @@ class SyncClient {
       headers: _headers(requireAuth: true),
     );
     return TeamSummaryResponse.fromJson(_decodeResponse(res));
+  }
+
+  Future<CreateTeamResult> createTeam({
+    required String name,
+    String displayName = 'Admin',
+    double monthlyBudgetUsd = 0.0,
+    String currency = 'USD',
+  }) async {
+    final payload = <String, dynamic>{
+      'name': name,
+      'displayName': displayName,
+      'monthlyBudgetUsd': monthlyBudgetUsd,
+      'currency': currency,
+    };
+    assertNoForbiddenKeys(payload);
+    final res = await _transport.send(
+      method: 'POST',
+      uri: _resolve('/v1/teams'),
+      headers: _headers(requireAuth: true),
+      body: jsonEncode(payload),
+    );
+    return CreateTeamResult.fromJson(_decodeResponse(res));
+  }
+
+  Future<JoinTeamResult> joinTeam({
+    required String inviteCode,
+    required String displayName,
+  }) async {
+    final payload = <String, dynamic>{
+      'inviteCode': inviteCode,
+      'displayName': displayName,
+    };
+    assertNoForbiddenKeys(payload);
+    final res = await _transport.send(
+      method: 'POST',
+      uri: _resolve('/v1/teams/join'),
+      headers: _headers(requireAuth: true),
+      body: jsonEncode(payload),
+    );
+    return JoinTeamResult.fromJson(_decodeResponse(res));
+  }
+
+  Future<RotateTeamTokenResult> rotateTeamToken({
+    required String workspaceId,
+  }) async {
+    final res = await _transport.send(
+      method: 'POST',
+      uri: _resolve('/v1/teams/$workspaceId/rotate-token'),
+      headers: _headers(requireAuth: true),
+      body: '{}',
+    );
+    return RotateTeamTokenResult.fromJson(_decodeResponse(res));
+  }
+
+  Future<List<Map<String, dynamic>>> putAlertChannels(
+    List<AlertChannelConfig> channels,
+  ) async {
+    final payload = <String, dynamic>{
+      'channels': channels.map((c) => c.toJson()).toList(),
+    };
+    final res = await _transport.send(
+      method: 'PUT',
+      uri: _resolve('/v1/alerts/channels'),
+      headers: _headers(requireAuth: true),
+      body: jsonEncode(payload),
+    );
+    final body = _decodeResponse(res);
+    final rawList = body['channels'] as List<dynamic>? ?? const <dynamic>[];
+    return rawList.cast<Map<String, dynamic>>();
   }
 }

@@ -187,11 +187,12 @@ class AppStrings {
   String get criticalThresholdLabel => t('Critical Threshold', '严重阈值');
   String get syncSection => t('Multi-Device Sync', '多端同步');
   String get syncServerUrlLabel => t('Sync Server URL', '同步服务器地址');
+  String get syncNowButton => t('Sync Now', '立即同步');
   String get pairingCodeButton => t('6-Digit Pairing Code', '6 位设备配对码');
   String get pairingDialogTitle => t('Device Pairing Code', '设备配对码');
   String get pairingDialogHint => t(
-        'Enter this 6-digit code on another QuotaPulse device within 10 minutes to sync metadata & countdowns.',
-        '在 10 分钟内于另一台 QuotaPulse 设备输入此 6 位配对码即可同步元数据与倒计时。',
+        'Enter this 6-digit code on another QuotaPulse device within 5 minutes to sync metadata & countdowns.',
+        '在 5 分钟内于另一台 QuotaPulse 设备输入此 6 位配对码即可同步元数据与倒计时。',
       );
   String get ntfySection => t('Mobile Push (ntfy)', '移动端推送 (ntfy)');
   String get ntfyEnableLabel => t('Enable ntfy Push Alerts', '启用 ntfy 推送提醒');
@@ -209,10 +210,10 @@ class AppStrings {
   String get extensionGuideTitle =>
       t('Browser Extension (MV3) Setup', '浏览器扩展 (MV3) 配置指南');
   String get extensionGuideBody => t(
-        '1. Load apps/extension/dist as an unpacked MV3 extension in Chrome/Edge.\n'
+        '1. Load apps/extension/ as an unpacked MV3 extension in Chrome/Edge.\n'
         '2. Paste the Loopback Bearer Token above into the extension popup.\n'
         '3. Visit any supported provider usage page — quota snapshots sync locally to 127.0.0.1:47821 without reading cookies.',
-        '1. 在 Chrome/Edge 中以未打包形式加载 apps/extension/dist 扩展。\n'
+        '1. 在 Chrome/Edge 中以未打包形式加载 apps/extension/ 扩展。\n'
         '2. 将上方回环 Bearer 令牌粘贴到扩展弹窗中。\n'
         '3. 打开任意支持的服务商额度页面，数据将直接推送到本地 127.0.0.1:47821，绝不读取 Cookie。',
       );

@@ -47,11 +47,29 @@ export function resolveConfig(opts: CreateAppOptions = {}): ServerConfig {
     opts.alertTimeoutMs ??
     Number.parseInt(process.env.ALERT_TIMEOUT_MS ?? String(10_000), 10);
 
+  const explicitSecret = opts.jwtSecret?.trim();
+  const envSecret = process.env.JWT_SECRET?.trim();
+  let jwtSecret: string;
+  if (explicitSecret) {
+    jwtSecret = explicitSecret;
+  } else if (envSecret) {
+    jwtSecret = envSecret;
+  } else {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET must be set to a non-empty value when NODE_ENV=production');
+    }
+    jwtSecret = crypto.randomBytes(32).toString('hex');
+    const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+    if (!isTestEnv) {
+      console.warn('[quotapulse] JWT_SECRET is unset or empty; generated an ephemeral random secret.');
+    }
+  }
+
   return {
     port: Number.isFinite(port) && port > 0 ? port : 8787,
     host: process.env.HOST ?? '0.0.0.0',
     dbPath: opts.dbPath ?? process.env.DB_PATH ?? './data/quotapulse.sqlite',
-    jwtSecret: opts.jwtSecret ?? process.env.JWT_SECRET ?? crypto.randomBytes(32).toString('hex'),
+    jwtSecret,
     registrationMode,
     serverInviteCode: opts.serverInviteCode ?? process.env.SERVER_INVITE_CODE,
     pairingTtlMs: Number.isFinite(pairingTtlMs) && pairingTtlMs > 0 ? pairingTtlMs : 5 * 60 * 1000,

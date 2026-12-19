@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -87,6 +88,12 @@ class AppController extends ChangeNotifier {
     bool enableTicker = true,
     AppLocale initialLocale = AppLocale.en,
     ThemeMode initialThemeMode = ThemeMode.dark,
+    String? loopbackToken,
+    String? tokenFilePath,
+    String syncServerUrl = '',
+    String? syncAccessToken,
+    SyncClient? syncClient,
+    HttpTransport? httpTransport,
   })  : store = store ?? InMemoryQuotaStore(),
         _catalog = catalog,
         notificationBridge =
@@ -98,7 +105,48 @@ class AppController extends ChangeNotifier {
         _enableTicker = enableTicker,
         _locale = initialLocale,
         _themeMode = initialThemeMode,
-        _loopbackToken = _generateRandomToken(24);
+        _tokenFilePath = tokenFilePath,
+        _loopbackToken = loopbackToken ?? _generateRandomToken(24),
+        _syncServerUrl =
+            syncClient != null ? syncClient.baseUrl.toString() : syncServerUrl,
+        _syncAccessToken = syncClient?.accessToken ?? syncAccessToken,
+        _syncClient = syncClient,
+        _ownsSyncClient = syncClient == null,
+        _httpTransport = httpTransport;
+
+  factory AppController.forDataDir(
+    String dataDir, {
+    ProviderCatalog? catalog,
+    NotificationBridge? notificationBridge,
+    TrayBridge? trayBridge,
+    WidgetSnapshotBridge? widgetSnapshotBridge,
+    DateTime Function()? clock,
+    bool enableTicker = true,
+    AppLocale initialLocale = AppLocale.en,
+    ThemeMode initialThemeMode = ThemeMode.dark,
+    String syncServerUrl = '',
+    String? syncAccessToken,
+    SyncClient? syncClient,
+    HttpTransport? httpTransport,
+  }) {
+    final sep = Platform.pathSeparator;
+    return AppController(
+      store: JsonFileQuotaStore('$dataDir${sep}store.json'),
+      tokenFilePath: '$dataDir${sep}loopback_token',
+      catalog: catalog,
+      notificationBridge: notificationBridge,
+      trayBridge: trayBridge,
+      widgetSnapshotBridge: widgetSnapshotBridge,
+      clock: clock,
+      enableTicker: enableTicker,
+      initialLocale: initialLocale,
+      initialThemeMode: initialThemeMode,
+      syncServerUrl: syncServerUrl,
+      syncAccessToken: syncAccessToken,
+      syncClient: syncClient,
+      httpTransport: httpTransport,
+    );
+  }
 
   static const Map<String, double> usdRates = <String, double>{
     'USD': 1.0,
@@ -135,15 +183,21 @@ class AppController extends ChangeNotifier {
   double _criticalThresholdPercent = 95.0;
 
   // Sync & push settings
-  String _syncServerUrl = 'https://sync.quotapulse.dev';
+  String _syncServerUrl;
+  String? _syncAccessToken;
   SyncClient? _syncClient;
+  bool _ownsSyncClient;
+  final HttpTransport? _httpTransport;
+  String? _syncStatusMessage;
+  DateTime? _lastSyncAt;
   String? _lastPairingCode;
   int _pairedDeviceCount = 1;
   bool _ntfyEnabled = false;
   String _ntfyTopic = 'quotapulse-alerts';
 
   // Local loopback receiver
-  final String _loopbackToken;
+  final String? _tokenFilePath;
+  String _loopbackToken;
   LoopbackReceiverServer? _loopbackServer;
   String? _loopbackError;
 
@@ -174,8 +228,29 @@ class AppController extends ChangeNotifier {
   double get criticalThresholdPercent => _criticalThresholdPercent;
 
   String get syncServerUrl => _syncServerUrl;
-  SyncClient get syncClient =>
-      _syncClient ??= SyncClient(baseUrl: Uri.parse(_syncServerUrl));
+  String? get syncAccessToken => _syncAccessToken;
+  String? get syncStatusMessage => _syncStatusMessage;
+  DateTime? get lastSyncAt => _lastSyncAt;
+  bool get hasConfiguredSyncServer {
+    final uri = Uri.tryParse(_syncServerUrl.trim());
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
+  SyncClient get syncClient {
+    final existing = _syncClient;
+    if (existing != null) return existing;
+    final raw = _syncServerUrl.trim().isEmpty
+        ? 'http://127.0.0.1:8787'
+        : _syncServerUrl.trim();
+    _ownsSyncClient = true;
+    return _syncClient = SyncClient(
+      baseUrl: Uri.parse(raw),
+      transport: _httpTransport,
+      accessToken: _syncAccessToken,
+    );
+  }
   String? get lastPairingCode => _lastPairingCode;
   int get pairedDeviceCount => _pairedDeviceCount;
   bool get ntfyEnabled => _ntfyEnabled;
@@ -206,6 +281,19 @@ class AppController extends ChangeNotifier {
 
   Future<void> initialize() async {
     if (_initialized || _disposed) return;
+    final tokenPath = _tokenFilePath;
+    if (tokenPath != null && tokenPath.trim().isNotEmpty) {
+      try {
+        final loaded = await loadOrCreatePersistedToken(
+          tokenPath,
+          _loopbackToken,
+        );
+        if (_disposed) return;
+        _loopbackToken = loaded;
+      } catch (_) {
+        // Fallback to in-memory random token if token file is unwritable.
+      }
+    }
     if (_catalog == null) {
       final raw =
           await rootBundle.loadString('assets/catalog/providers.json');
@@ -237,7 +325,9 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _ticker?.cancel();
     _ticker = null;
-    _syncClient?.close();
+    if (_ownsSyncClient) {
+      _syncClient?.close();
+    }
     final server = _loopbackServer;
     _loopbackServer = null;
     if (server != null) {
@@ -595,9 +685,49 @@ class AppController extends ChangeNotifier {
 
   // ---- Team Workspace ----
 
-  void createTeamWorkspace(String name, double monthlyBudgetUsd) {
+  Future<TeamWorkspaceState> createTeamWorkspace(
+    String name,
+    double monthlyBudgetUsd,
+  ) async {
     final cleanName = name.trim().isEmpty ? 'AI Team' : name.trim();
     final budget = monthlyBudgetUsd > 0 ? monthlyBudgetUsd : 500.0;
+    if (hasConfiguredSyncServer) {
+      try {
+        final client = await _ensureSyncClientReady();
+        if (client != null) {
+          final remote = await client.createTeam(
+            name: cleanName,
+            displayName: 'You (Owner)',
+            monthlyBudgetUsd: budget,
+          );
+          final ws = TeamWorkspaceState(
+            id: remote.workspaceId,
+            name: remote.name,
+            monthlyBudgetUsd: remote.monthlyBudgetUsd,
+            inviteCode: remote.inviteCode,
+            capabilityToken: remote.readonlyToken,
+            members: <TeamMemberSeat>[
+              TeamMemberSeat(
+                name: 'You (Owner)',
+                role: remote.role,
+                sharedCount: sharedSubscriptionsCount,
+                monthlyContributionUsd: sharedSubscriptionsMonthlyUsd,
+              ),
+            ],
+          );
+          if (_disposed) return ws;
+          _teamWorkspace = ws;
+          _syncStatusMessage = null;
+          _safeNotify();
+          return ws;
+        }
+      } catch (e) {
+        _syncStatusMessage = 'Offline fallback (createTeam): $e';
+      }
+    } else {
+      _syncStatusMessage = 'Offline mode (no sync server configured)';
+    }
+
     _teamWorkspace = TeamWorkspaceState(
       id: 'team_${_generateRandomToken(6)}',
       name: cleanName,
@@ -614,11 +744,48 @@ class AppController extends ChangeNotifier {
       ],
     );
     _safeNotify();
+    return _teamWorkspace!;
   }
 
-  void joinTeamWorkspace(String inviteCode) {
-    final clean = inviteCode.trim().toUpperCase();
-    if (clean.isEmpty) return;
+  Future<TeamWorkspaceState?> joinTeamWorkspace(String inviteCode) async {
+    final trimmed = inviteCode.trim();
+    if (trimmed.isEmpty) return null;
+    if (hasConfiguredSyncServer) {
+      try {
+        final client = await _ensureSyncClientReady();
+        if (client != null) {
+          final remote = await client.joinTeam(
+            inviteCode: trimmed,
+            displayName: 'You (Member)',
+          );
+          if (_disposed) return _teamWorkspace;
+          _teamWorkspace = TeamWorkspaceState(
+            id: remote.workspaceId,
+            name: remote.name,
+            monthlyBudgetUsd: 0.0,
+            inviteCode: trimmed,
+            capabilityToken: 'cap_pending',
+            members: <TeamMemberSeat>[
+              TeamMemberSeat(
+                name: remote.displayName,
+                role: remote.role,
+                sharedCount: sharedSubscriptionsCount,
+                monthlyContributionUsd: sharedSubscriptionsMonthlyUsd,
+              ),
+            ],
+          );
+          _syncStatusMessage = null;
+          _safeNotify();
+          return _teamWorkspace;
+        }
+      } catch (e) {
+        _syncStatusMessage = 'Offline fallback (joinTeam): $e';
+      }
+    } else {
+      _syncStatusMessage = 'Offline mode (no sync server configured)';
+    }
+
+    final clean = trimmed.toUpperCase();
     _teamWorkspace = TeamWorkspaceState(
       id: 'team_joined_${clean.toLowerCase()}',
       name: 'Shared Workspace ($clean)',
@@ -641,6 +808,7 @@ class AppController extends ChangeNotifier {
       ],
     );
     _safeNotify();
+    return _teamWorkspace;
   }
 
   Future<void> toggleShareToTeam(String subscriptionId, bool shared) async {
@@ -719,11 +887,33 @@ class AppController extends ChangeNotifier {
 
   String get teamBoardCapabilityUrl {
     final ws = _teamWorkspace;
-    final base = _syncServerUrl.endsWith('/')
-        ? _syncServerUrl.substring(0, _syncServerUrl.length - 1)
-        : _syncServerUrl;
+    final rawBase = _syncServerUrl.trim().isEmpty
+        ? 'https://sync.quotapulse.dev'
+        : _syncServerUrl.trim();
+    final base = rawBase.endsWith('/')
+        ? rawBase.substring(0, rawBase.length - 1)
+        : rawBase;
     final token = ws?.capabilityToken ?? 'cap_pending';
     return '$base/team-board?token=$token';
+  }
+
+  Future<SyncClient?> _ensureSyncClientReady() async {
+    if (!hasConfiguredSyncServer) return null;
+    final client = syncClient;
+    if ((client.accessToken == null || client.accessToken!.isEmpty) &&
+        _syncAccessToken != null &&
+        _syncAccessToken!.isNotEmpty) {
+      client.accessToken = _syncAccessToken;
+    }
+    if (client.accessToken == null || client.accessToken!.isEmpty) {
+      final hostname = Platform.localHostname;
+      final session = await client.register(
+        deviceName: hostname.isEmpty ? 'QuotaPulse Device' : hostname,
+        platform: Platform.operatingSystem,
+      );
+      _syncAccessToken = session.accessToken;
+    }
+    return client;
   }
 
   // ---- Settings, Pairing & Loopback ----
@@ -753,14 +943,35 @@ class AppController extends ChangeNotifier {
 
   void updateSyncServerUrl(String url) {
     final trimmed = url.trim();
-    if (trimmed.isEmpty) return;
     _syncServerUrl = trimmed;
-    _syncClient?.close();
+    if (_ownsSyncClient) {
+      _syncClient?.close();
+    }
     _syncClient = null;
+    _ownsSyncClient = true;
+    _syncStatusMessage =
+        trimmed.isEmpty ? 'Offline mode (no sync server configured)' : null;
     _safeNotify();
   }
 
-  String generatePairingCode() {
+  Future<String> generatePairingCode() async {
+    if (hasConfiguredSyncServer) {
+      try {
+        final client = await _ensureSyncClientReady();
+        if (client != null) {
+          final res = await client.createPairingCode();
+          if (_disposed) return res.code;
+          _lastPairingCode = res.code;
+          _syncStatusMessage = null;
+          _safeNotify();
+          return res.code;
+        }
+      } catch (e) {
+        _syncStatusMessage = 'Offline fallback (pairing): $e';
+      }
+    } else {
+      _syncStatusMessage = 'Offline mode (no sync server configured)';
+    }
     final code = (100000 + _secureRng.nextInt(900000)).toString();
     _lastPairingCode = code;
     _safeNotify();
@@ -774,13 +985,83 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void updateNtfyConfig({bool? enabled, String? topic}) {
+  Future<void> updateNtfyConfig({bool? enabled, String? topic}) async {
     if (enabled != null) _ntfyEnabled = enabled;
     if (topic != null && topic.trim().isNotEmpty) _ntfyTopic = topic.trim();
     _safeNotify();
+    if (!hasConfiguredSyncServer) {
+      _syncStatusMessage = 'Offline mode (no sync server configured)';
+      _safeNotify();
+      return;
+    }
+    try {
+      final client = await _ensureSyncClientReady();
+      if (client == null) return;
+      await client.putAlertChannels(<AlertChannelConfig>[
+        AlertChannelConfig(
+          type: 'ntfy',
+          name: 'QuotaPulse ntfy',
+          url: 'https://ntfy.sh/$_ntfyTopic',
+          topic: _ntfyTopic,
+          enabled: _ntfyEnabled,
+        ),
+      ]);
+      if (_disposed) return;
+      _syncStatusMessage = null;
+      _safeNotify();
+    } catch (e) {
+      if (_disposed) return;
+      _syncStatusMessage = 'Offline fallback (alerts): $e';
+      _safeNotify();
+    }
   }
 
-  Future<void> toggleLoopbackServer() async {
+  Future<SyncRoundTripResult?> syncNow() async {
+    if (_disposed) return null;
+    if (!hasConfiguredSyncServer) {
+      _syncStatusMessage = 'Offline mode (no sync server configured)';
+      _safeNotify();
+      return null;
+    }
+    try {
+      final client = await _ensureSyncClientReady();
+      if (client == null || _disposed) return null;
+      final subs = await store.listSubscriptions(includeDeleted: true);
+      final wins = await store.listWindows();
+      final hist = await store.listHistory();
+      final since = await store.getSyncCursor();
+      final result = await client.pushAndPull(
+        subscriptions: subs,
+        windows: wins,
+        history: hist,
+        since: since,
+      );
+      if (_disposed) return result;
+      final now = nowUtc;
+      for (final sub in result.pull.subscriptions) {
+        await store.upsertSubscription(sub);
+      }
+      for (final win in result.pull.windows) {
+        final enriched = await _withPreservedRollover(win);
+        await store.upsertWindow(enriched, nowUtc: now);
+      }
+      await store.setSyncCursor(result.pull.serverTime.toUtc().toIso8601String());
+      _lastSyncAt = result.pull.serverTime.toUtc();
+      _syncStatusMessage = null;
+      await _reloadFromStore();
+      await _refreshBridgesAndNotify();
+      return result;
+    } catch (e) {
+      if (_disposed) return null;
+      _syncStatusMessage = 'Sync failed: $e';
+      _safeNotify();
+      return null;
+    }
+  }
+
+  Future<void> toggleLoopbackServer({
+    int port = LoopbackReceiverServer.defaultPort,
+  }) async {
     if (_disposed) return;
     _loopbackError = null;
     if (loopbackRunning) {
@@ -791,6 +1072,7 @@ class AppController extends ChangeNotifier {
     }
     final server = LoopbackReceiverServer(
       bearerToken: _loopbackToken,
+      port: port,
       onSnapshots: _ingestSnapshots,
       nowUtc: _clock,
       resolveSubscriptionId: (String providerId) {
@@ -1016,10 +1298,35 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<QuotaWindowState> _withPreservedRollover(
+    QuotaWindowState incoming,
+  ) async {
+    if (incoming.rolloverMonths > 0) return incoming;
+    final existing =
+        await store.getWindow(incoming.subscriptionId, incoming.windowKey);
+    if (existing != null && existing.rolloverMonths > 0) {
+      return incoming.copyWith(rolloverMonths: existing.rolloverMonths);
+    }
+    final sub = await store.getSubscription(incoming.subscriptionId);
+    if (sub != null) {
+      final tier = catalog.findTier(sub.providerId, sub.tierId);
+      if (tier != null) {
+        for (final rule in tier.windows) {
+          if (rule.windowKey == incoming.windowKey && rule.rolloverMonths > 0) {
+            return incoming.copyWith(rolloverMonths: rule.rolloverMonths);
+          }
+        }
+      }
+    }
+    return incoming;
+  }
+
   Future<void> _ingestSnapshots(List<QuotaWindowState> incoming) async {
     if (_disposed) return;
     final now = nowUtc;
-    for (final w in incoming) {
+    for (final raw in incoming) {
+      if (_disposed) return;
+      final w = await _withPreservedRollover(raw);
       if (_disposed) return;
       await store.upsertWindow(w, nowUtc: now);
       if (w.effectiveUsedPercent != null) {

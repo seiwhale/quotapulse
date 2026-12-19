@@ -445,3 +445,65 @@ class JsonFileQuotaStore implements QuotaStore {
     await _persist();
   }
 }
+
+/// Resolves a stable per-user application data directory for persistent local
+/// storage (`store.json` and `loopback_token`).
+String resolveDefaultDataDir({Map<String, String>? env}) {
+  final environment = env ?? Platform.environment;
+  final sep = Platform.pathSeparator;
+  if (Platform.isWindows) {
+    final appData = environment['APPDATA'];
+    if (appData != null && appData.trim().isNotEmpty) {
+      return '$appData${sep}quotapulse';
+    }
+    final profile = environment['USERPROFILE'];
+    if (profile != null && profile.trim().isNotEmpty) {
+      return '$profile$sep.quotapulse';
+    }
+  }
+  final xdg = environment['XDG_DATA_HOME'];
+  if (!Platform.isMacOS && xdg != null && xdg.trim().isNotEmpty) {
+    return '$xdg${sep}quotapulse';
+  }
+  final home = environment['HOME'];
+  if (home != null && home.trim().isNotEmpty) {
+    return '$home$sep.quotapulse';
+  }
+  return '${Directory.systemTemp.path}${sep}quotapulse';
+}
+
+/// Loads a persisted loopback Bearer token from [tokenFilePath], or writes
+/// [fallbackToken] atomically with best-effort `0600` POSIX permissions.
+Future<String> loadOrCreatePersistedToken(
+  String tokenFilePath,
+  String fallbackToken,
+) async {
+  final file = File(tokenFilePath);
+  if (await file.exists()) {
+    final existing = (await file.readAsString()).trim();
+    if (existing.isNotEmpty) {
+      return existing;
+    }
+  }
+  await file.parent.create(recursive: true);
+  final tmpFile = File('$tokenFilePath.tmp.$pid');
+  try {
+    await tmpFile.writeAsString('$fallbackToken\n', flush: true);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', <String>['600', tmpFile.path]);
+      } catch (_) {
+        // Best-effort POSIX permission hardening.
+      }
+    }
+    await tmpFile.rename(tokenFilePath);
+  } catch (_) {
+    try {
+      if (await tmpFile.exists()) {
+        await tmpFile.delete();
+      }
+    } catch (_) {}
+    rethrow;
+  }
+  return fallbackToken;
+}

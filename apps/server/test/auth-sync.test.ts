@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import { createApp, type AppInstance } from '../src/app.js';
+import { resolveConfig } from '../src/config.js';
 import { createBearerAuth } from '../src/routes/auth.js';
 import { assertNoForbiddenKeys, ForbiddenKeyError } from '../src/security/sanitize.js';
 
@@ -613,5 +614,73 @@ describe('Review Fixes (Multi-tenant History, Error Propagation, Strict AlertCon
 
     const pull = await jsonReq(app, 'GET', '/v1/sync/pull', undefined, reg.data.accessToken);
     expect(pull.data.subscriptions[0].alertConfig).toEqual(validAlertConfig);
+  });
+
+  it('treats empty/whitespace JWT_SECRET as unset, generates 64-hex random secret, and throws in production', () => {
+    const prevSecret = process.env.JWT_SECRET;
+    const prevNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.JWT_SECRET = '';
+      process.env.NODE_ENV = 'test';
+      const cfgEmpty = resolveConfig({});
+      expect(cfgEmpty.jwtSecret).toMatch(/^[0-9a-f]{64}$/);
+      expect(cfgEmpty.jwtSecret).not.toBe('');
+
+      process.env.JWT_SECRET = '   ';
+      const cfgSpaces = resolveConfig({});
+      expect(cfgSpaces.jwtSecret).toMatch(/^[0-9a-f]{64}$/);
+
+      process.env.NODE_ENV = 'production';
+      process.env.JWT_SECRET = '';
+      expect(() => resolveConfig({})).toThrow(/JWT_SECRET/);
+
+      const explicitProd = resolveConfig({ jwtSecret: 'explicit-prod-secret' });
+      expect(explicitProd.jwtSecret).toBe('explicit-prod-secret');
+    } finally {
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  it('throttles POST /v1/auth/pair with HTTP 429 and Retry-After after 5 failed attempts per IP', async () => {
+    let clock = Date.parse('2026-12-19T17:00:00.000Z');
+    const { app } = boot({ now: () => clock });
+    const reg = await jsonReq(app, 'POST', '/v1/auth/register', { deviceName: 'Desktop', platform: 'macos' });
+    const codeRes = await jsonReq(app, 'POST', '/v1/auth/pairing-code', {}, reg.data.accessToken);
+    const validCode = codeRes.data.code as string;
+    const wrongCode = validCode === '000000' ? '999999' : '000000';
+
+    const sendPair = (code: string, ip: string) =>
+      app.request('/v1/auth/pair', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': ip,
+        },
+        body: JSON.stringify({ code, deviceName: 'Attacker', platform: 'ios' }),
+      });
+
+    for (let i = 0; i < 5; i++) {
+      const res = await sendPair(wrongCode, '10.0.0.1');
+      expect(res.status).toBe(401);
+    }
+
+    // 6th attempt from same IP is throttled with 429 + Retry-After
+    const blocked = await sendPair(validCode, '10.0.0.1');
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(await blocked.json()).toEqual({ error: 'Too many failed pairing attempts' });
+
+    // Different IP is unaffected and can pair cleanly
+    const otherIp = await sendPair(validCode, '10.0.0.2');
+    expect(otherIp.status).toBe(201);
+
+    // After sliding window expires (>5m), original IP is unblocked
+    clock += 5 * 60 * 1000 + 1000;
+    const codeRes2 = await jsonReq(app, 'POST', '/v1/auth/pairing-code', {}, reg.data.accessToken);
+    const unblocked = await sendPair(codeRes2.data.code as string, '10.0.0.1');
+    expect(unblocked.status).toBe(201);
   });
 });

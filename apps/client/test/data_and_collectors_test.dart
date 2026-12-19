@@ -9,10 +9,13 @@ import 'package:quotapulse_client/collectors/codex_rpc_adapter.dart';
 import 'package:quotapulse_client/collectors/collector_types.dart';
 import 'package:quotapulse_client/collectors/loopback_server.dart';
 import 'package:quotapulse_client/collectors/official_api_adapters.dart';
+import 'package:quotapulse_client/core/engine/alert_scheduler.dart';
+import 'package:quotapulse_client/core/models/catalog_models.dart';
 import 'package:quotapulse_client/core/models/subscription_models.dart';
 import 'package:quotapulse_client/data/local_store.dart';
 import 'package:quotapulse_client/data/provenance_merger.dart';
 import 'package:quotapulse_client/data/sync_client.dart';
+import 'package:quotapulse_client/state/app_controller.dart';
 
 void main() {
   group('ProvenanceMerger (Review Focus #4)', () {
@@ -365,6 +368,105 @@ void main() {
         'POST /v1/sync/push',
         'GET /v1/sync/pull',
         'GET /v1/teams/ws_1/summary',
+      ]);
+    });
+
+    test('supports createTeam, joinTeam, rotateTeamToken, and putAlertChannels',
+        () async {
+      final seenPaths = <String>[];
+      final transport = CallbackHttpTransport((req) async {
+        seenPaths.add('${req.method} ${req.uri.path}');
+        if (req.uri.path == '/v1/teams' && req.method == 'POST') {
+          return HttpTransportResponse(
+            statusCode: 201,
+            headers: const <String, String>{},
+            body: jsonEncode(<String, dynamic>{
+              'workspaceId': 'ws_new',
+              'name': 'Core Team',
+              'monthlyBudgetUsd': 400,
+              'currency': 'USD',
+              'inviteCode': 'qp_inv_123',
+              'readonlyToken': 'qp_ro_123',
+              'role': 'admin',
+            }),
+          );
+        }
+        if (req.uri.path == '/v1/teams/join' && req.method == 'POST') {
+          return HttpTransportResponse(
+            statusCode: 201,
+            headers: const <String, String>{},
+            body: jsonEncode(<String, dynamic>{
+              'workspaceId': 'ws_new',
+              'name': 'Core Team',
+              'role': 'member',
+              'displayName': 'Bob',
+            }),
+          );
+        }
+        if (req.uri.path == '/v1/teams/ws_new/rotate-token') {
+          return HttpTransportResponse(
+            statusCode: 200,
+            headers: const <String, String>{},
+            body: jsonEncode(<String, dynamic>{
+              'workspaceId': 'ws_new',
+              'readonlyToken': 'qp_ro_456',
+              'rotatedAt': '2026-12-19T13:00:00.000Z',
+            }),
+          );
+        }
+        if (req.uri.path == '/v1/alerts/channels' && req.method == 'PUT') {
+          return HttpTransportResponse(
+            statusCode: 200,
+            headers: const <String, String>{},
+            body: jsonEncode(<String, dynamic>{
+              'channels': <Map<String, dynamic>>[
+                <String, dynamic>{'id': 'ch_1', 'type': 'ntfy', 'enabled': true},
+              ],
+            }),
+          );
+        }
+        return const HttpTransportResponse(
+          statusCode: 404,
+          headers: <String, String>{},
+          body: '{"error":"not found"}',
+        );
+      });
+
+      final client = SyncClient(
+        baseUrl: Uri.parse('http://localhost:8787'),
+        transport: transport,
+        accessToken: 'tok_valid',
+      );
+
+      final created = await client.createTeam(
+        name: 'Core Team',
+        monthlyBudgetUsd: 400,
+      );
+      expect(created.workspaceId, 'ws_new');
+      expect(created.readonlyToken, 'qp_ro_123');
+
+      final joined = await client.joinTeam(
+        inviteCode: 'qp_inv_123',
+        displayName: 'Bob',
+      );
+      expect(joined.role, 'member');
+
+      final rotated = await client.rotateTeamToken(workspaceId: 'ws_new');
+      expect(rotated.readonlyToken, 'qp_ro_456');
+
+      final channels = await client.putAlertChannels(<AlertChannelConfig>[
+        const AlertChannelConfig(
+          type: 'ntfy',
+          url: 'https://ntfy.sh/qp-test',
+          topic: 'qp-test',
+        ),
+      ]);
+      expect(channels, hasLength(1));
+      expect(seenPaths, <String>[
+        'POST /v1/teams',
+        'POST /v1/teams/join',
+        'POST /v1/teams/ws_new/rotate-token',
+        'PUT /v1/alerts/channels',
       ]);
     });
   });
@@ -1132,26 +1234,117 @@ void main() {
       );
     });
 
-    test('Fix #5: DartIoProcessRunner handles timeout and early exit cleanly',
-        () async {
-      const runner = DartIoProcessRunner();
-      final quick = await runner.run(
-        '/bin/sh',
-        const <String>['-c', 'exit 0'],
-        stdinPayload: 'ignored-input\n',
-        timeout: const Duration(seconds: 2),
-      );
-      expect(quick.exitCode, 0);
-
-      await expectLater(
-        () => runner.run(
+    test(
+      'Fix #5: DartIoProcessRunner handles timeout and early exit cleanly',
+      () async {
+        const runner = DartIoProcessRunner();
+        final quick = await runner.run(
           '/bin/sh',
-          const <String>['-c', 'sleep 2'],
-          timeout: const Duration(milliseconds: 80),
-        ),
-        throwsA(isA<TimeoutException>()),
-      );
-    });
+          const <String>['-c', 'exit 0'],
+          stdinPayload: 'ignored-input\n',
+          timeout: const Duration(seconds: 2),
+        );
+        expect(quick.exitCode, 0);
+
+        await expectLater(
+          () => runner.run(
+            '/bin/sh',
+            const <String>['-c', 'sleep 2'],
+            timeout: const Duration(milliseconds: 80),
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+      },
+      skip: Platform.isWindows ? 'POSIX /bin/sh required' : false,
+    );
+
+    test(
+      'loopback extension ingestion preserves Lovable rolloverMonths and suppresses anti_waste alerts',
+      () async {
+        final fixedNow = DateTime.utc(2026, 12, 19, 10, 0);
+        const lovableCatalog = ProviderCatalog(
+          schemaVersion: '1.0.0',
+          updatedAt: '2026-12-19',
+          providers: <ProviderSpec>[
+            ProviderSpec(
+              id: 'lovable',
+              name: 'Lovable',
+              category: ProviderCategory.generalAgent,
+              usageUrl: 'https://lovable.dev/',
+              supportedSources: <Provenance>[
+                Provenance.browserExt,
+                Provenance.manualClock,
+              ],
+              tiers: <TierSpec>[
+                TierSpec(
+                  id: 'pro',
+                  name: 'Pro',
+                  monthlyPriceUsd: 25,
+                  currency: 'USD',
+                  windows: <WindowRule>[
+                    WindowRule(
+                      windowKey: 'monthly',
+                      windowType: WindowType.monthlyBillingDay,
+                      rolloverMonths: 1,
+                      unit: QuotaUnit.credits,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+
+        final controller = AppController(
+          store: InMemoryQuotaStore(),
+          catalog: lovableCatalog,
+          clock: () => fixedNow,
+          enableTicker: false,
+        );
+        await controller.initialize();
+        final sub = await controller.addSubscription(
+          providerId: 'lovable',
+          tierId: 'pro',
+        );
+        await controller.toggleLoopbackServer(port: 0);
+        addTearDown(controller.dispose);
+
+        final transport = DartIoHttpTransport();
+        addTearDown(transport.close);
+        final res = await transport.send(
+          method: 'POST',
+          uri: Uri.parse(
+            'http://127.0.0.1:${controller.loopbackPort}/ingest/extension',
+          ),
+          headers: <String, String>{
+            'authorization': 'Bearer ${controller.loopbackToken}',
+            'content-type': 'application/json',
+          },
+          body: jsonEncode(<String, dynamic>{
+            'providerId': 'lovable',
+            'windows': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'windowKey': 'monthly',
+                'usedPercent': 15.0,
+                'resetsAt':
+                    fixedNow.add(const Duration(hours: 2)).toIso8601String(),
+              },
+            ],
+          }),
+        );
+        expect(res.statusCode, 200);
+
+        final win = controller
+            .windowsFor(sub.id)
+            .firstWhere((w) => w.windowKey == 'monthly');
+        expect(win.provenance, Provenance.browserExt);
+        expect(win.usedPercent, 15.0);
+        expect(win.rolloverMonths, 1);
+
+        final alerts = controller.alertsFor(sub, win);
+        expect(alerts.where((a) => a.type == AlertType.antiWaste), isEmpty);
+      },
+    );
   });
 }
 

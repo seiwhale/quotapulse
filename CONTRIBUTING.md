@@ -51,7 +51,7 @@ To run individual packages during iteration:
    ```bash
    cp packages/catalog/providers.json apps/client/assets/catalog/providers.json
    ```
-3. If the provider exposes a passive usage page suitable for the MV3 extension, add a parser under `apps/extension/src/parsers/` and cover both happy-path and malformed/empty DOM text in `apps/extension/test/parsers.test.mjs`.
+3. If the provider exposes a passive usage page suitable for the MV3 extension, add a parser in `apps/extension/src/parsers.mjs` and cover both happy-path and malformed/empty DOM text in `apps/extension/test/parsers.test.mjs`.
 4. Update the provider matrix in both `README.md` and `README.zh-CN.md`.
 5. Run `bash scripts/verify-all.sh` to confirm schema validation, catalog parity (`diff -u`), extension tests, server tests, live smoke checks, and Flutter deserialization tests all pass.
 

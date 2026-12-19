@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'data/local_store.dart';
 import 'features/billing/billing_screen.dart';
 import 'features/radar/radar_screen.dart';
 import 'features/settings/settings_screen.dart';
@@ -11,13 +12,18 @@ import 'state/app_controller.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const QuotaPulseApp());
+  runApp(const QuotaPulseApp(usePersistentStorage: true));
 }
 
 class QuotaPulseApp extends StatefulWidget {
-  const QuotaPulseApp({super.key, this.controller});
+  const QuotaPulseApp({
+    super.key,
+    this.controller,
+    this.usePersistentStorage = false,
+  });
 
   final AppController? controller;
+  final bool usePersistentStorage;
 
   @override
   State<QuotaPulseApp> createState() => _QuotaPulseAppState();
@@ -32,7 +38,10 @@ class _QuotaPulseAppState extends State<QuotaPulseApp> {
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
-    _controller = widget.controller ?? AppController();
+    _controller = widget.controller ??
+        (widget.usePersistentStorage
+            ? AppController.forDataDir(resolveDefaultDataDir())
+            : AppController());
     unawaited(_controller.initialize());
   }
 

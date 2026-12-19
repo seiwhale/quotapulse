@@ -82,9 +82,43 @@ async function readOptionalJson(req: { text(): Promise<string> }): Promise<{ ok:
   }
 }
 
+const PAIR_MAX_FAILED_ATTEMPTS = 5;
+const PAIR_WINDOW_MS = 5 * 60 * 1000;
+
+function resolveClientIp(req: { header(name: string): string | undefined }): string {
+  const xff = req.header('x-forwarded-for');
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.header('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  return 'local';
+}
+
 export function createAuthRoutes(db: ServerDatabase, config: ServerConfig): Hono<AuthEnv> {
   const router = new Hono<AuthEnv>();
   const requireAuth = createBearerAuth(db, config);
+  const failedPairAttempts = new Map<string, number[]>();
+
+  function getRecentPairFailures(ip: string, nowMs: number): number[] {
+    const cutoff = nowMs - PAIR_WINDOW_MS;
+    const existing = failedPairAttempts.get(ip);
+    if (!existing) return [];
+    const recent = existing.filter((ts) => ts > cutoff);
+    if (recent.length === 0) {
+      failedPairAttempts.delete(ip);
+    } else if (recent.length !== existing.length) {
+      failedPairAttempts.set(ip, recent);
+    }
+    return recent;
+  }
+
+  function recordPairFailure(ip: string, nowMs: number): void {
+    const recent = getRecentPairFailures(ip, nowMs);
+    recent.push(nowMs);
+    failedPairAttempts.set(ip, recent);
+  }
 
   const insertUserStmt = db.prepare('INSERT INTO users (id, recovery_key_hash, created_at) VALUES (?, ?, ?)');
   const insertDeviceStmt = db.prepare(
@@ -168,6 +202,18 @@ export function createAuthRoutes(db: ServerDatabase, config: ServerConfig): Hono
   });
 
   router.post('/v1/auth/pair', async (c) => {
+    const nowMs = config.now();
+    const clientIp = resolveClientIp(c.req);
+    const recentFailures = getRecentPairFailures(clientIp, nowMs);
+    if (recentFailures.length >= PAIR_MAX_FAILED_ATTEMPTS) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((recentFailures[0] + PAIR_WINDOW_MS - nowMs) / 1000),
+      );
+      c.header('Retry-After', String(retryAfterSeconds));
+      return c.json({ error: 'Too many failed pairing attempts' }, 429);
+    }
+
     const raw = await readOptionalJson(c.req);
     if (!raw.ok) return c.json({ error: 'Invalid JSON body' }, 400);
 
@@ -176,7 +222,6 @@ export function createAuthRoutes(db: ServerDatabase, config: ServerConfig): Hono
       return c.json({ error: 'Validation failed', details: parsed.error.flatten() }, 400);
     }
 
-    const nowMs = config.now();
     const nowIso = new Date(nowMs).toISOString();
     const codeHash = sha256Hex(parsed.data.code);
 
@@ -185,6 +230,7 @@ export function createAuthRoutes(db: ServerDatabase, config: ServerConfig): Hono
       | undefined;
 
     if (!existing || existing.used_at !== null || existing.expires_at <= nowIso) {
+      recordPairFailure(clientIp, nowMs);
       return c.json({ error: 'Invalid or expired pairing code' }, 401);
     }
 
@@ -197,9 +243,11 @@ export function createAuthRoutes(db: ServerDatabase, config: ServerConfig): Hono
     });
 
     if (!consumed) {
+      recordPairFailure(clientIp, nowMs);
       return c.json({ error: 'Invalid or expired pairing code' }, 401);
     }
 
+    failedPairAttempts.delete(clientIp);
     const accessToken = signJwt({ sub: existing.user_id, deviceId }, config.jwtSecret, {
       ttlSeconds: config.jwtTtlSeconds,
       nowMs,

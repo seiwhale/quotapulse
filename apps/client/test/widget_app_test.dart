@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quotapulse_client/core/models/catalog_models.dart';
 import 'package:quotapulse_client/core/models/subscription_models.dart';
 import 'package:quotapulse_client/data/local_store.dart';
+import 'package:quotapulse_client/data/sync_client.dart';
 import 'package:quotapulse_client/l10n/app_strings.dart';
 import 'package:quotapulse_client/main.dart';
 import 'package:quotapulse_client/platform/widget_snapshot_bridge.dart';
@@ -462,7 +463,7 @@ void main() {
 
     expect(sub2.id, isNot(equals(sub1.id)));
     expect(second.subscriptions.length, 2);
-    expect(second.generatePairingCode().length, 6);
+    expect((await second.generatePairingCode()).length, 6);
     second.dispose();
   });
 
@@ -504,6 +505,179 @@ void main() {
         .where((e) => e.path.contains('.tmp.'))
         .toList();
     expect(leftoverTmps, isEmpty);
+  });
+
+  test('AppController.forDataDir persists subscriptions and loopbackToken across restarts', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('qp_ctrl_persist_');
+    addTearDown(() async {
+      if (await tmpDir.exists()) {
+        await tmpDir.delete(recursive: true);
+      }
+    });
+    final fixedNow = DateTime.utc(2026, 12, 19, 10, 0);
+
+    final first = AppController.forDataDir(
+      tmpDir.path,
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+    );
+    await first.initialize();
+    final token1 = first.loopbackToken;
+    expect(token1, isNotEmpty);
+    final added = await first.addSubscription(
+      providerId: 'claude',
+      tierId: 'pro',
+      customLabel: 'Persisted Claude',
+    );
+    first.dispose();
+
+    final second = AppController.forDataDir(
+      tmpDir.path,
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+    );
+    await second.initialize();
+    expect(second.loopbackToken, token1);
+    expect(second.subscriptions, hasLength(1));
+    expect(second.subscriptions.first.id, added.id);
+    expect(second.subscriptions.first.customLabel, 'Persisted Claude');
+    second.dispose();
+  });
+
+  test('AppController wires SyncClient for team, pairing, ntfy, and syncNow with offline fallback', () async {
+    final fixedNow = DateTime.utc(2026, 12, 19, 10, 0);
+    final seenRequests = <String>[];
+    final transport = CallbackHttpTransport((HttpTransportRequest req) async {
+      seenRequests.add('${req.method} ${req.uri.path}');
+      if (req.uri.path == '/v1/auth/register') {
+        return HttpTransportResponse(
+          statusCode: 201,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'userId': 'u_sync',
+            'deviceId': 'd_sync',
+            'accessToken': 'tok_sync_1',
+          }),
+        );
+      }
+      if (req.uri.path == '/v1/teams' && req.method == 'POST') {
+        return HttpTransportResponse(
+          statusCode: 201,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'workspaceId': 'ws_remote_1',
+            'name': 'Remote Eng',
+            'monthlyBudgetUsd': 750.0,
+            'currency': 'USD',
+            'inviteCode': 'qp_inv_remote',
+            'readonlyToken': 'qp_ro_remote_tok',
+            'role': 'admin',
+          }),
+        );
+      }
+      if (req.uri.path == '/v1/auth/pairing-code') {
+        return HttpTransportResponse(
+          statusCode: 201,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'code': '654321',
+            'expiresAt': '2026-12-19T10:05:00.000Z',
+          }),
+        );
+      }
+      if (req.uri.path == '/v1/alerts/channels' && req.method == 'PUT') {
+        return HttpTransportResponse(
+          statusCode: 200,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{'channels': <dynamic>[]}),
+        );
+      }
+      if (req.uri.path == '/v1/sync/push') {
+        return HttpTransportResponse(
+          statusCode: 200,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'accepted': 1,
+            'rejected': 0,
+            'rejections': <dynamic>[],
+            'serverTime': '2026-12-19T10:00:00.000Z',
+          }),
+        );
+      }
+      if (req.uri.path == '/v1/sync/pull') {
+        return HttpTransportResponse(
+          statusCode: 200,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'subscriptions': <dynamic>[],
+            'windows': <dynamic>[],
+            'serverTime': '2026-12-19T10:00:01.000Z',
+          }),
+        );
+      }
+      return const HttpTransportResponse(
+        statusCode: 404,
+        headers: <String, String>{},
+        body: '{"error":"not found"}',
+      );
+    });
+
+    final online = AppController(
+      store: InMemoryQuotaStore(),
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+      syncServerUrl: 'http://127.0.0.1:8787',
+      httpTransport: transport,
+    );
+    await online.initialize();
+
+    final ws = await online.createTeamWorkspace('Remote Eng', 750.0);
+    expect(ws.id, 'ws_remote_1');
+    expect(ws.inviteCode, 'qp_inv_remote');
+    expect(ws.capabilityToken, 'qp_ro_remote_tok');
+
+    final code = await online.generatePairingCode();
+    expect(code, '654321');
+
+    await online.updateNtfyConfig(enabled: true, topic: 'my-qp-topic');
+    final syncRes = await online.syncNow();
+    expect(syncRes, isNotNull);
+    expect(syncRes!.push.accepted, 1);
+    expect(online.syncStatusMessage, isNull);
+    expect(seenRequests, <String>[
+      'POST /v1/auth/register',
+      'POST /v1/teams',
+      'POST /v1/auth/pairing-code',
+      'PUT /v1/alerts/channels',
+      'POST /v1/sync/push',
+      'GET /v1/sync/pull',
+    ]);
+    online.dispose();
+
+    // Offline fallback when no syncServerUrl is configured
+    final offline = AppController(
+      store: InMemoryQuotaStore(),
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+    );
+    await offline.initialize();
+    final localWs = await offline.createTeamWorkspace('Local Team', 300.0);
+    expect(localWs.name, 'Local Team');
+    expect((await offline.generatePairingCode()).length, 6);
+    await offline.updateNtfyConfig(enabled: true, topic: 'offline-topic');
+    expect(await offline.syncNow(), isNull);
+    expect(offline.syncStatusMessage, contains('Offline'));
+
+    // Verify l10n pairing TTL (5m) and extension guide path (apps/extension/)
+    expect(const AppStrings(AppLocale.en).pairingDialogHint, contains('5 minutes'));
+    expect(const AppStrings(AppLocale.zh).pairingDialogHint, contains('5 分钟'));
+    expect(const AppStrings(AppLocale.en).extensionGuideBody, contains('apps/extension/'));
+    expect(const AppStrings(AppLocale.en).extensionGuideBody, isNot(contains('apps/extension/dist')));
+    offline.dispose();
   });
 }
 

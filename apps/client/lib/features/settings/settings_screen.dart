@@ -151,6 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           controller: _syncUrlCtrl,
           decoration: InputDecoration(
             labelText: s.syncServerUrlLabel,
+            hintText: 'http://127.0.0.1:8787',
             border: const OutlineInputBorder(),
             suffixIcon: IconButton(
               icon: const Icon(Icons.check),
@@ -166,6 +167,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             FilledButton.tonalIcon(
+              key: const Key('sync_now_button'),
+              onPressed: () => c.syncNow(),
+              icon: const Icon(Icons.sync, size: 18),
+              label: Text(s.syncNowButton),
+            ),
+            FilledButton.tonalIcon(
               key: const Key('pairing_code_button'),
               onPressed: () => _showPairingDialog(context, c, s),
               icon: const Icon(Icons.phonelink_lock, size: 18),
@@ -176,6 +183,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
         ),
+        if (c.syncStatusMessage != null) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            c.syncStatusMessage!,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+        ],
       ],
     );
   }
@@ -283,8 +299,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     BuildContext context,
     AppController c,
     AppStrings s,
-  ) {
-    final code = c.generatePairingCode();
+  ) async {
+    final code = await c.generatePairingCode();
+    if (!context.mounted) return;
     return showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) {

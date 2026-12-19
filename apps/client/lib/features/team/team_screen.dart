@@ -257,12 +257,14 @@ class TeamScreen extends StatelessWidget {
               child: Text(s.cancel),
             ),
             FilledButton(
-              onPressed: () {
-                controller.createTeamWorkspace(
+              onPressed: () async {
+                await controller.createTeamWorkspace(
                   nameCtrl.text,
                   double.tryParse(budgetCtrl.text) ?? 500.0,
                 );
-                Navigator.of(dialogContext).pop();
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop();
+                }
               },
               child: Text(s.save),
             ),
@@ -294,9 +296,11 @@ class TeamScreen extends StatelessWidget {
               child: Text(s.cancel),
             ),
             FilledButton(
-              onPressed: () {
-                controller.joinTeamWorkspace(codeCtrl.text);
-                Navigator.of(dialogContext).pop();
+              onPressed: () async {
+                await controller.joinTeamWorkspace(codeCtrl.text);
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop();
+                }
               },
               child: Text(s.joinTeam),
             ),

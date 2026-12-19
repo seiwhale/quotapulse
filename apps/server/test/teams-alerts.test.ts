@@ -303,6 +303,8 @@ describe('Read-only Team Board & Token Rotation', () => {
     const html = await htmlRes.text();
     expect(html).toContain('QuotaPulse');
     expect(html).toContain('/v1/board/summary');
+    expect(html).toContain("'x-board-token'");
+    expect(html).not.toContain('/v1/board/summary?token=');
     expect(html).not.toMatch(/https?:\/\/(cdn\.|unpkg\.|fonts\.googleapis)/i);
   });
 });
