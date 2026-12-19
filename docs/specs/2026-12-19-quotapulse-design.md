@@ -142,7 +142,7 @@
 ## 6. 系统架构、数据模型与同步安全协议
 
 ### 6.1 Monorepo 仓库结构（独立 Git 仓库，拟发布至 GitHub）
-项目将以独立仓库目录 `/Users/seiwhale/Nocode/quotapulse` 构建：
+项目将以独立仓库目录 `quotapulse/` 构建：
 ```text
 quotapulse/
 ├── packages/

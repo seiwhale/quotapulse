@@ -74,7 +74,7 @@ QuotaPulse is engineered from the ground up to respect provider Terms of Service
 
 1. **No cookie scraping or session hijacking**: The MV3 extension does **not** declare `chrome.cookies` or `webRequest`, only requests per-site `optional_host_permissions` when toggled by the user, and passively parses visible usage text on open tabs.
 2. **Loopback-only extension ingestion**: Extension snapshots are sent exclusively to `http://127.0.0.1:<port>/ingest/extension` with a local Bearer token.
-3. **Hard-blocked credential transmission (client + server)**: Both `apps/client` and `apps/server` recursively inspect sync payloads and reject forbidden credential keys (`cookie`, `sessionKey`, `accessToken`, `refreshToken`, `apiKey`, `authorization`, etc.) with HTTP `400 FORBIDDEN_CREDENTIAL_KEY`.
+3. **Hard-blocked credential transmission (client + server)**: Both `apps/client` and `apps/server` recursively inspect sync payloads and reject forbidden credential keys (`cookie`, `sessionKey`, `accessToken`, `refreshToken`, `apiKey`, `authorization`, etc.) with HTTP `400 FORBIDDEN_KEY`.
 4. **Official API keys stay on-device**: Optional GitHub PATs or Org Admin keys are sent only to official provider billing endpoints and are never persisted or forwarded to the QuotaPulse sync server.
 5. **Hashed server secrets**: Recovery keys, 6-digit pairing codes, team invite codes, and read-only board tokens are stored strictly as SHA-256 hashes and verified with constant-time comparisons.
 
@@ -115,7 +115,9 @@ http://<your-server>:8787/team-board
 
 Paste the read-only token (sent via the `x-board-token` header to `GET /v1/board/summary`) to view live seat quota utilization, org API pool spend, and monthly budget progress without exposing member credentials.
 
-**Push Alerts (`ntfy` / Slack / Discord / Webhook)**: Configure an alert channel via `POST /v1/alerts/channels` (or the **Settings** tab) pointing to `https://ntfy.sh/<your-topic>` or your self-hosted `http://ntfy/quotapulse` relay.
+**Push Alerts & Team Webhooks**:
+- **Personal push channels** (`ntfy`, `gotify`, `webhook`, `fcm`, `apns`): Configure via `PUT /v1/alerts/channels` (or the **Settings** tab) pointing to `https://ntfy.sh/<your-topic>` or your self-hosted `http://ntfy/quotapulse` relay.
+- **Team webhooks** (`slack`, `feishu`, `dingtalk`, `discord`, `generic`): Register per-workspace webhooks via `POST /v1/teams/:workspaceId/webhooks`.
 
 ### 3. MV3 Browser Extension (Chrome / Edge / Brave Sideloading)
 

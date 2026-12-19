@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SMOKE_TMP_DIR=""
+SMOKE_SERVER_PID=""
 MODE="all"
 for arg in "$@"; do
   case "$arg" in
@@ -14,11 +16,33 @@ for arg in "$@"; do
   esac
 done
 
+cleanup_smoke() {
+  local status=$?
+  if [[ -n "$SMOKE_SERVER_PID" ]] && kill -0 "$SMOKE_SERVER_PID" 2>/dev/null; then
+    kill "$SMOKE_SERVER_PID" 2>/dev/null || true
+    wait "$SMOKE_SERVER_PID" 2>/dev/null || true
+  fi
+  SMOKE_SERVER_PID=""
+  if [[ "$status" -ne 0 ]] && [[ -n "$SMOKE_TMP_DIR" ]] && [[ -f "$SMOKE_TMP_DIR/server.log" ]]; then
+    echo "--- Smoke server log ($SMOKE_TMP_DIR/server.log) ---" >&2
+    cat "$SMOKE_TMP_DIR/server.log" >&2 || true
+  fi
+  if [[ -n "$SMOKE_TMP_DIR" ]]; then
+    rm -rf "$SMOKE_TMP_DIR"
+    SMOKE_TMP_DIR=""
+  fi
+}
+trap cleanup_smoke EXIT INT TERM
+
 log_step() {
   printf "\n==> %s\n" "$1"
 }
 
 resolve_node() {
+  if [[ -n "${NODE_BIN:-}" ]] && [[ -x "$NODE_BIN" ]]; then
+    export PATH="$(dirname "$NODE_BIN"):$PATH"
+    return 0
+  fi
   if command -v node >/dev/null 2>&1; then
     local major
     major="$(node -p 'Number(process.versions.node.split(".")[0])')"
@@ -26,24 +50,38 @@ resolve_node() {
       return 0
     fi
   fi
-  if [[ -x "/Users/seiwhale/.nvm/versions/node/v22.23.1/bin/node" ]]; then
-    export PATH="/Users/seiwhale/.nvm/versions/node/v22.23.1/bin:$PATH"
+  local nvm_root="${NVM_DIR:-$HOME/.nvm}"
+  local candidate=""
+  local best=""
+  for candidate in "$nvm_root"/versions/node/v22.*/bin/node; do
+    if [[ -x "$candidate" ]]; then
+      best="$candidate"
+    fi
+  done
+  if [[ -n "$best" ]]; then
+    export PATH="$(dirname "$best"):$PATH"
     return 0
   fi
-  echo "ERROR: Node.js >= 22 is required on PATH." >&2
+  echo "ERROR: Node.js >= 22 is required (set NODE_BIN or install via nvm)." >&2
   exit 1
 }
 
 resolve_flutter() {
+  if [[ -n "${FLUTTER_BIN:-}" ]] && [[ -x "$FLUTTER_BIN" ]]; then
+    return 0
+  fi
   if command -v flutter >/dev/null 2>&1; then
     FLUTTER_BIN="$(command -v flutter)"
     return 0
   fi
-  if [[ -x "/Users/seiwhale/.flutter/bin/flutter" ]]; then
-    FLUTTER_BIN="/Users/seiwhale/.flutter/bin/flutter"
-    return 0
-  fi
-  echo "ERROR: Flutter SDK is required on PATH." >&2
+  local candidate
+  for candidate in "$HOME/.flutter/bin/flutter" "$HOME/flutter/bin/flutter"; do
+    if [[ -x "$candidate" ]]; then
+      FLUTTER_BIN="$candidate"
+      return 0
+    fi
+  done
+  echo "ERROR: Flutter SDK is required (set FLUTTER_BIN or add flutter to PATH)." >&2
   exit 1
 }
 
@@ -77,17 +115,9 @@ run_node_checks() {
 }
 
 run_live_smoke() {
-  local tmp_dir server_pid smoke_port
-  tmp_dir="$(mktemp -d)"
-  server_pid=""
-  cleanup_smoke() {
-    if [[ -n "${server_pid:-}" ]] && kill -0 "$server_pid" 2>/dev/null; then
-      kill "$server_pid" 2>/dev/null || true
-      wait "$server_pid" 2>/dev/null || true
-    fi
-    rm -rf "$tmp_dir"
-  }
-  trap cleanup_smoke EXIT
+  local smoke_port
+  SMOKE_TMP_DIR="$(mktemp -d)"
+  SMOKE_SERVER_PID=""
 
   smoke_port="$(node -e '
     const net = require("node:net");
@@ -100,12 +130,12 @@ run_live_smoke() {
 
   HOST="127.0.0.1" \
   PORT="$smoke_port" \
-  DB_PATH="$tmp_dir/smoke.sqlite" \
+  DB_PATH="$SMOKE_TMP_DIR/smoke.sqlite" \
   JWT_SECRET="quotapulse-smoke-secret-key" \
   ALERT_EVALUATE_INTERVAL_MS="0" \
     node --no-warnings=ExperimentalWarning "$ROOT_DIR/apps/server/dist/index.js" \
-    >"$tmp_dir/server.log" 2>&1 &
-  server_pid=$!
+    >"$SMOKE_TMP_DIR/server.log" 2>&1 &
+  SMOKE_SERVER_PID=$!
 
   SMOKE_BASE_URL="http://127.0.0.1:${smoke_port}" node --input-type=module - <<'EOF'
 const base = process.env.SMOKE_BASE_URL;
@@ -177,7 +207,9 @@ const badPushRes = await fetch(`${base}/v1/sync/push`, {
   body: JSON.stringify({ subscriptions: [], windows: [], sessionKey: 'sk-forbidden-secret' }),
 });
 assert(badPushRes.status === 400, `POST /v1/sync/push with sessionKey expected 400, got ${badPushRes.status}`);
-console.log('  [OK] POST /v1/sync/push (forbidden sessionKey rejected) -> 400');
+const badPushJson = await badPushRes.json();
+assert(badPushJson.code === 'FORBIDDEN_KEY', `expected error code FORBIDDEN_KEY, got ${badPushJson.code}`);
+console.log('  [OK] POST /v1/sync/push (forbidden sessionKey rejected with FORBIDDEN_KEY) -> 400');
 
 const teamRes = await fetch(`${base}/v1/teams`, {
   method: 'POST',
@@ -205,7 +237,6 @@ console.log('  [OK] GET /v1/board/summary (x-board-token) -> 200 (JSON)');
 EOF
 
   cleanup_smoke
-  trap - EXIT
 }
 
 run_flutter_checks() {

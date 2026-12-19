@@ -74,7 +74,7 @@ QuotaPulse 从架构设计上严格遵守各厂商服务条款，确保敏感凭
 
 1. **绝不抓取 Cookie 或劫持会话**：MV3 浏览器扩展不声明 `chrome.cookies` 或 `webRequest` 权限，仅在用户手动开启对应站点时申请 `optional_host_permissions`，被动解析已打开用量页面的可见文本。
 2. **仅限本机回环写入**：扩展采集的脱敏快照仅发往 `http://127.0.0.1:<port>/ingest/extension`，并校验本地 Bearer Token。
-3. **客户端与服务端双重凭证拦截**：`apps/client` 与 `apps/server` 均对同步载荷执行递归键名检查，一旦出现 `cookie`、`sessionKey`、`accessToken`、`refreshToken`、`apiKey`、`authorization` 等违禁键，立即返回 HTTP `400 FORBIDDEN_CREDENTIAL_KEY`。
+3. **客户端与服务端双重凭证拦截**：`apps/client` 与 `apps/server` 均对同步载荷执行递归键名检查，一旦出现 `cookie`、`sessionKey`、`accessToken`、`refreshToken`、`apiKey`、`authorization` 等违禁键，立即返回 HTTP `400 FORBIDDEN_KEY`。
 4. **官方 API 密钥仅留存本地**：可选配置的 GitHub PAT 或组织 Admin API Key 仅直连官方账单接口，绝不上传或落盘至 QuotaPulse 同步服务端。
 5. **服务端密钥哈希化存储**：恢复密钥、6 位配对码、团队邀请码与看板只读 Token 均仅存储 SHA-256 哈希，并采用恒定时间比对验证。
 
@@ -115,7 +115,9 @@ http://<你的服务器>:8787/team-board
 
 输入只读 Token（前端通过 `x-board-token` 请求头访问 `GET /v1/board/summary`），即可在不暴露任何成员凭证的前提下实时查看团队席位额度、组织 API 池用量与月度预算消耗。
 
-**消息推送告警（`ntfy` / Slack / Discord / Webhook）**：通过 `POST /v1/alerts/channels` 或客户端「设置」页添加推送通道，填写 `https://ntfy.sh/<你的主题>` 或自托管中继地址 `http://ntfy/quotapulse`。
+**消息推送告警与团队 Webhook**：
+- **个人推送通道**（`ntfy`、`gotify`、`webhook`、`fcm`、`apns`）：通过 `PUT /v1/alerts/channels`（或客户端「设置」页）配置，指向 `https://ntfy.sh/<你的主题>` 或自托管中继地址 `http://ntfy/quotapulse`。
+- **团队 Webhook**（`slack`、`feishu`、`dingtalk`、`discord`、`generic`）：通过 `POST /v1/teams/:workspaceId/webhooks` 为指定工作区注册团队通知。
 
 ### 3. 侧载 MV3 浏览器扩展（Chrome / Edge / Brave）
 
