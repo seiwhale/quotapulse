@@ -498,46 +498,52 @@ class _WindowProgressSection extends StatelessWidget {
           },
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            if (isRolling)
-              OutlinedButton.icon(
-                key: const Key('start_timer_button'),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => controller.startRollingWindowTimer(
-                  subscription.id,
-                  window.windowKey,
-                ),
-                icon: const Icon(Icons.play_arrow, size: 16),
-                label: Text(
-                  window.windowKey == 'five_hour'
-                      ? s.startFiveHourTimer
-                      : s.startRollingTimer,
-                ),
-              ),
-            Text(
-              '${s.quickCalibrate}:',
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+        if (isRolling ||
+            window.provenance == Provenance.manualClock ||
+            window.isStale)
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (isRolling)
+                OutlinedButton.icon(
+                  key: const Key('start_timer_button'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
                   ),
-            ),
-            for (final preset in const <int>[25, 50, 75, 100])
-              ActionChip(
-                visualDensity: VisualDensity.compact,
-                label: Text('$preset%'),
-                onPressed: () => controller.calibrateWindowUsage(
-                  subscription.id,
-                  window.windowKey,
-                  preset.toDouble(),
+                  onPressed: () => controller.startRollingWindowTimer(
+                    subscription.id,
+                    window.windowKey,
+                  ),
+                  icon: const Icon(Icons.play_arrow, size: 16),
+                  label: Text(
+                    window.windowKey == 'five_hour'
+                        ? s.startFiveHourTimer
+                        : s.startRollingTimer,
+                  ),
                 ),
-              ),
-          ],
-        ),
+              if (window.provenance == Provenance.manualClock ||
+                  window.isStale) ...<Widget>[
+                Text(
+                  '${s.quickCalibrate}:',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                ),
+                for (final preset in const <int>[25, 50, 75, 100])
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('$preset%'),
+                    onPressed: () => controller.calibrateWindowUsage(
+                      subscription.id,
+                      window.windowKey,
+                      preset.toDouble(),
+                    ),
+                  ),
+              ],
+            ],
+          ),
       ],
     );
   }

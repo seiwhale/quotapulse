@@ -116,8 +116,8 @@ class AppController extends ChangeNotifier {
 
   ProviderCatalog? _catalog;
   bool _initialized = false;
+  bool _disposed = false;
   Timer? _ticker;
-  int _idSeq = 0;
 
   AppLocale _locale;
   ThemeMode _themeMode;
@@ -188,29 +188,44 @@ class AppController extends ChangeNotifier {
   String? get loopbackError => _loopbackError;
   TeamWorkspaceState? get teamWorkspace => _teamWorkspace;
 
+  static final math.Random _secureRng = math.Random.secure();
+
   static String _generateRandomToken(int length) {
     const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    final rng = math.Random();
     return List<String>.generate(
       length,
-      (_) => chars[rng.nextInt(chars.length)],
+      (_) => chars[_secureRng.nextInt(chars.length)],
     ).join();
   }
 
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   Future<void> initialize() async {
-    if (_initialized) return;
+    if (_initialized || _disposed) return;
     if (_catalog == null) {
       final raw =
           await rootBundle.loadString('assets/catalog/providers.json');
+      if (_disposed) return;
       _catalog = ProviderCatalog.fromJsonString(raw);
     }
     await _reloadFromStore();
+    if (_disposed) return;
     _initialized = true;
-    if (_enableTicker) {
+    if (_enableTicker && !_disposed) {
       _ticker?.cancel();
       _ticker = Timer.periodic(
         const Duration(seconds: 30),
-        (_) => unawaited(_refreshBridgesAndNotify()),
+        (_) {
+          if (_disposed) {
+            _ticker?.cancel();
+            return;
+          }
+          unawaited(_refreshBridgesAndNotify());
+        },
       );
     }
     await _refreshBridgesAndNotify();
@@ -218,6 +233,8 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _ticker?.cancel();
     _ticker = null;
     _syncClient?.close();
@@ -230,12 +247,13 @@ class AppController extends ChangeNotifier {
   }
 
   void toggleLocale() {
+    if (_disposed) return;
     _locale = _locale == AppLocale.en ? AppLocale.zh : AppLocale.en;
     unawaited(_refreshBridgesAndNotify());
   }
 
   void setLocale(AppLocale value) {
-    if (_locale == value) return;
+    if (_disposed || _locale == value) return;
     _locale = value;
     unawaited(_refreshBridgesAndNotify());
   }
@@ -243,12 +261,12 @@ class AppController extends ChangeNotifier {
   void toggleThemeMode() {
     _themeMode =
         _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    notifyListeners();
+    _safeNotify();
   }
 
   void toggleTrayPreview() {
     _trayPreviewMode = !_trayPreviewMode;
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<Subscription> addSubscription({
@@ -264,8 +282,8 @@ class AppController extends ChangeNotifier {
     final now = nowUtc;
     final provider = catalog.findProvider(providerId);
     final tier = catalog.findTier(providerId, tierId);
-    _idSeq += 1;
-    final id = 'sub_${providerId}_${tierId}_$_idSeq';
+    final id =
+        'sub_${providerId}_${tierId}_${now.microsecondsSinceEpoch}_${_generateRandomToken(6)}';
     final effectivePrice = monthlyPrice ?? tier?.monthlyPriceUsd ?? 0.0;
     final effectiveLabel = (customLabel != null && customLabel.trim().isNotEmpty)
         ? customLabel.trim()
@@ -385,33 +403,40 @@ class AppController extends ChangeNotifier {
     String windowKey,
     double usedPercent,
   ) async {
+    if (_disposed) return;
     final now = nowUtc;
     final existing = await store.getWindow(subscriptionId, windowKey);
-    if (existing == null) return;
+    if (_disposed || existing == null) return;
     final clamped = usedPercent.clamp(0.0, 100.0);
     final updated = existing.copyWith(
       usedPercent: clamped,
+      provenance: Provenance.manualClock,
       capturedAt: now,
       isStale: false,
     );
-    await store.upsertWindow(updated, nowUtc: now);
-    await store.appendHistory(
-      UsageSnapshotPoint(
-        subscriptionId: subscriptionId,
-        windowKey: windowKey,
-        usedPercent: clamped,
-        provenance: existing.provenance,
-        capturedAt: now,
-      ),
-    );
+    final winner = await store.upsertWindow(updated, nowUtc: now);
+    if (_disposed) return;
+    if (winner.provenance == Provenance.manualClock &&
+        winner.capturedAt == now) {
+      await store.appendHistory(
+        UsageSnapshotPoint(
+          subscriptionId: subscriptionId,
+          windowKey: windowKey,
+          usedPercent: clamped,
+          provenance: Provenance.manualClock,
+          capturedAt: now,
+        ),
+      );
+    }
+    if (_disposed) return;
     await _reloadFromStore();
     await _refreshBridgesAndNotify();
   }
 
   Future<void> loadDemoSubscriptions() async {
+    if (_disposed) return;
     final now = nowUtc;
     await store.clear();
-    _idSeq = 0;
 
     // 1. Claude Pro (Official CLI, active 5h + weekly, fast pace)
     final claude = Subscription(
@@ -577,7 +602,7 @@ class AppController extends ChangeNotifier {
       id: 'team_${_generateRandomToken(6)}',
       name: cleanName,
       monthlyBudgetUsd: budget,
-      inviteCode: 'QP-${(1000 + math.Random().nextInt(9000))}',
+      inviteCode: 'QP-${(1000 + _secureRng.nextInt(9000))}',
       capabilityToken: 'cap_${_generateRandomToken(12)}',
       members: <TeamMemberSeat>[
         TeamMemberSeat(
@@ -588,7 +613,7 @@ class AppController extends ChangeNotifier {
         ),
       ],
     );
-    notifyListeners();
+    _safeNotify();
   }
 
   void joinTeamWorkspace(String inviteCode) {
@@ -615,12 +640,13 @@ class AppController extends ChangeNotifier {
         ),
       ],
     );
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> toggleShareToTeam(String subscriptionId, bool shared) async {
+    if (_disposed) return;
     final sub = await store.getSubscription(subscriptionId);
-    if (sub == null) return;
+    if (_disposed || sub == null) return;
     final teamId = shared ? (_teamWorkspace?.id ?? 'team_default') : null;
     final updated = Subscription(
       id: sub.id,
@@ -638,7 +664,9 @@ class AppController extends ChangeNotifier {
       updatedAt: nowUtc,
     );
     await store.upsertSubscription(updated);
+    if (_disposed) return;
     await _reloadFromStore();
+    if (_disposed) return;
     final ws = _teamWorkspace;
     if (ws != null) {
       final updatedMembers = ws.members.map((TeamMemberSeat m) {
@@ -661,7 +689,7 @@ class AppController extends ChangeNotifier {
         members: updatedMembers,
       );
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   int get sharedSubscriptionsCount =>
@@ -707,16 +735,19 @@ class AppController extends ChangeNotifier {
     double? warningThresholdPercent,
     double? criticalThresholdPercent,
   }) {
+    if (_disposed) return;
     if (quietHoursEnabled != null) _quietHoursEnabled = quietHoursEnabled;
     if (quietStartHour != null) _quietStartHour = quietStartHour.clamp(0, 23);
     if (quietEndHour != null) _quietEndHour = quietEndHour.clamp(0, 23);
     if (warningThresholdPercent != null) {
-      _warningThresholdPercent = warningThresholdPercent.clamp(50.0, 95.0);
+      _warningThresholdPercent = warningThresholdPercent.clamp(50.0, 90.0);
     }
     if (criticalThresholdPercent != null) {
-      _criticalThresholdPercent =
-          criticalThresholdPercent.clamp(_warningThresholdPercent, 100.0);
+      _criticalThresholdPercent = criticalThresholdPercent.clamp(50.0, 100.0);
     }
+    _criticalThresholdPercent =
+        math.max(_criticalThresholdPercent, _warningThresholdPercent)
+            .clamp(_warningThresholdPercent, 100.0);
     unawaited(_refreshBridgesAndNotify());
   }
 
@@ -726,36 +757,36 @@ class AppController extends ChangeNotifier {
     _syncServerUrl = trimmed;
     _syncClient?.close();
     _syncClient = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   String generatePairingCode() {
-    final rng = math.Random();
-    final code = (100000 + rng.nextInt(900000)).toString();
+    final code = (100000 + _secureRng.nextInt(900000)).toString();
     _lastPairingCode = code;
-    notifyListeners();
+    _safeNotify();
     return code;
   }
 
   void simulateDevicePaired(String code) {
     if (code.trim().length == 6) {
       _pairedDeviceCount += 1;
-      notifyListeners();
+      _safeNotify();
     }
   }
 
   void updateNtfyConfig({bool? enabled, String? topic}) {
     if (enabled != null) _ntfyEnabled = enabled;
     if (topic != null && topic.trim().isNotEmpty) _ntfyTopic = topic.trim();
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> toggleLoopbackServer() async {
+    if (_disposed) return;
     _loopbackError = null;
     if (loopbackRunning) {
       await _loopbackServer?.stop(force: true);
       _loopbackServer = null;
-      notifyListeners();
+      _safeNotify();
       return;
     }
     final server = LoopbackReceiverServer(
@@ -771,11 +802,15 @@ class AppController extends ChangeNotifier {
     );
     try {
       await server.start();
+      if (_disposed) {
+        unawaited(server.stop(force: true));
+        return;
+      }
       _loopbackServer = server;
     } catch (e) {
       _loopbackError = e.toString();
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   String generateClaudeHookScript() {
@@ -982,8 +1017,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _ingestSnapshots(List<QuotaWindowState> incoming) async {
+    if (_disposed) return;
     final now = nowUtc;
     for (final w in incoming) {
+      if (_disposed) return;
       await store.upsertWindow(w, nowUtc: now);
       if (w.effectiveUsedPercent != null) {
         await store.appendHistory(
@@ -998,20 +1035,26 @@ class AppController extends ChangeNotifier {
         );
       }
     }
+    if (_disposed) return;
     await _reloadFromStore();
     await _refreshBridgesAndNotify();
   }
 
   Future<void> _reloadFromStore() async {
+    if (_disposed) return;
     _subscriptions = await store.listSubscriptions();
+    if (_disposed) return;
     _windows = await store.listWindows();
+    if (_disposed) return;
     _history = await store.listHistory();
   }
 
   Future<void> _refreshBridgesAndNotify() async {
+    if (_disposed) return;
     final now = nowUtc;
     final alerts = allAlerts;
     await notificationBridge.scheduleAlerts(alerts);
+    if (_disposed) return;
 
     DateTime? soonest;
     String? soonestName;
@@ -1042,6 +1085,7 @@ class AppController extends ChangeNotifier {
         urgentLabel: antiWaste.isNotEmpty ? antiWaste.first.title : null,
       ),
     );
+    if (_disposed) return;
 
     final snapshotEntries = <WidgetSnapshotEntry>[];
     for (final sub in _subscriptions) {
@@ -1062,6 +1106,6 @@ class AppController extends ChangeNotifier {
     await widgetSnapshotBridge.writeSnapshot(
       WidgetSnapshotPayload(generatedAtUtc: now, entries: snapshotEntries),
     );
-    notifyListeners();
+    _safeNotify();
   }
 }

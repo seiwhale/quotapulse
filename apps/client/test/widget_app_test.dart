@@ -1,9 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quotapulse_client/core/models/catalog_models.dart';
+import 'package:quotapulse_client/core/models/subscription_models.dart';
 import 'package:quotapulse_client/data/local_store.dart';
 import 'package:quotapulse_client/l10n/app_strings.dart';
 import 'package:quotapulse_client/main.dart';
+import 'package:quotapulse_client/platform/widget_snapshot_bridge.dart';
 import 'package:quotapulse_client/state/app_controller.dart';
 
 ProviderCatalog _testCatalog() {
@@ -333,4 +339,184 @@ void main() {
     expect(tester.takeException(), isNull);
     controller.dispose();
   });
+
+  testWidgets(
+    'lowering Critical to 85% then raising Warning to 90% auto-lifts Critical without Slider assertion error',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final controller = _buildTestController();
+      await tester.pumpWidget(QuotaPulseApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+
+      controller.updateAlertSettings(criticalThresholdPercent: 85.0);
+      await tester.pumpAndSettle();
+      expect(controller.criticalThresholdPercent, 85.0);
+      expect(tester.takeException(), isNull);
+
+      controller.updateAlertSettings(warningThresholdPercent: 90.0);
+      await tester.pumpAndSettle();
+      expect(controller.warningThresholdPercent, 90.0);
+      expect(controller.criticalThresholdPercent, greaterThanOrEqualTo(90.0));
+      expect(tester.takeException(), isNull);
+
+      // Even out-of-range warning (>90) clamps cleanly and keeps Sliders valid.
+      controller.updateAlertSettings(warningThresholdPercent: 95.0);
+      await tester.pumpAndSettle();
+      expect(controller.warningThresholdPercent, 90.0);
+      expect(controller.criticalThresholdPercent, greaterThanOrEqualTo(90.0));
+      expect(tester.takeException(), isNull);
+
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'disposing AppController while initialize() is in flight leaks no Timer and throws no FlutterError',
+    (WidgetTester tester) async {
+      final gate = Completer<void>();
+      final slowStore = _DelayedLoadQuotaStore(gate.future);
+      final controller = AppController(
+        store: slowStore,
+        catalog: _testCatalog(),
+        clock: () => DateTime.utc(2026, 12, 19, 10, 0),
+        enableTicker: true,
+      );
+
+      final initFuture = controller.initialize();
+      controller.dispose();
+      gate.complete();
+      await initFuture;
+
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'manual calibration records Provenance.manualClock and hides chips on fresh official windows',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final controller = _buildTestController();
+      await controller.initialize();
+      await controller.loadDemoSubscriptions();
+
+      await tester.pumpWidget(QuotaPulseApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // In demo data, 3 windows are fresh officialCli/browserExt and only 1 (codex weekly) isStale.
+      // Thus only 1 window renders quick-calibration chips (4 chips: 25%, 50%, 75%, 100%).
+      expect(find.text('50%'), findsOneWidget);
+
+      // Calibrating the stale browserExt window records Provenance.manualClock.
+      await controller.calibrateWindowUsage('demo_openai_plus', 'weekly', 50.0);
+      final updated = controller.windows.firstWhere(
+        (w) => w.subscriptionId == 'demo_openai_plus' && w.windowKey == 'weekly',
+      );
+      expect(updated.provenance, Provenance.manualClock);
+      expect(updated.usedPercent, 50.0);
+      expect(updated.isStale, isFalse);
+
+      // Attempting manual calibration on a fresh officialCli window must NOT mislabel it as officialCli.
+      await controller.calibrateWindowUsage('demo_claude_pro', 'five_hour', 10.0);
+      final claudeWin = controller.windows.firstWhere(
+        (w) => w.subscriptionId == 'demo_claude_pro' && w.windowKey == 'five_hour',
+      );
+      expect(claudeWin.usedPercent, 72.0);
+      expect(claudeWin.provenance, Provenance.officialCli);
+      controller.dispose();
+    },
+  );
+
+  test('adding same provider/tier across restarts preserves both subscriptions', () async {
+    final sharedStore = InMemoryQuotaStore();
+    final fixedNow = DateTime.utc(2026, 12, 19, 10, 0);
+
+    final first = AppController(
+      store: sharedStore,
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+    );
+    await first.initialize();
+    final sub1 = await first.addSubscription(providerId: 'claude', tierId: 'pro');
+    first.dispose();
+
+    final second = AppController(
+      store: sharedStore,
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+    );
+    await second.initialize();
+    final sub2 = await second.addSubscription(providerId: 'claude', tierId: 'pro');
+
+    expect(sub2.id, isNot(equals(sub1.id)));
+    expect(second.subscriptions.length, 2);
+    expect(second.generatePairingCode().length, 6);
+    second.dispose();
+  });
+
+  test('FileWidgetSnapshotBridge handles concurrent writes without temp-file collision', () async {
+    final dir = await Directory.systemTemp.createTemp('qp_widget_bridge_');
+    addTearDown(() async {
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    });
+    final targetPath = '${dir.path}/snapshot.json';
+    final bridge = FileWidgetSnapshotBridge(targetPath);
+
+    final futures = List<Future<void>>.generate(
+      12,
+      (int i) => bridge.writeSnapshot(
+        WidgetSnapshotPayload(
+          generatedAtUtc: DateTime.utc(2026, 12, 19, 10, i),
+          entries: <WidgetSnapshotEntry>[
+            WidgetSnapshotEntry(
+              subscriptionId: 'sub_$i',
+              displayName: 'Plan $i',
+              windowKey: 'five_hour',
+              usedPercent: i * 5.0,
+              provenance: Provenance.manualClock.wireValue,
+              isStale: false,
+            ),
+          ],
+        ),
+      ),
+    );
+    await Future.wait(futures);
+
+    final raw = await File(targetPath).readAsString();
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    expect(decoded['schemaVersion'], '1.0');
+    final leftoverTmps = dir
+        .listSync()
+        .where((e) => e.path.contains('.tmp.'))
+        .toList();
+    expect(leftoverTmps, isEmpty);
+  });
+}
+
+class _DelayedLoadQuotaStore extends InMemoryQuotaStore {
+  _DelayedLoadQuotaStore(this._gate);
+
+  final Future<void> _gate;
+
+  @override
+  Future<List<Subscription>> listSubscriptions({
+    bool includeDeleted = false,
+  }) async {
+    await _gate;
+    return super.listSubscriptions(includeDeleted: includeDeleted);
+  }
 }

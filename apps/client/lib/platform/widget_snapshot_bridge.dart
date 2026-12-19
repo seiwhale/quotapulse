@@ -72,18 +72,36 @@ class FileWidgetSnapshotBridge implements WidgetSnapshotBridge {
 
   final String filePath;
   WidgetSnapshotPayload? _latest;
+  int _writeSeq = 0;
+  Future<void> _writeChain = Future<void>.value();
 
   @override
   WidgetSnapshotPayload? get latestSnapshot => _latest;
 
   @override
-  Future<void> writeSnapshot(WidgetSnapshotPayload payload) async {
+  Future<void> writeSnapshot(WidgetSnapshotPayload payload) {
     _latest = payload;
-    final target = File(filePath);
-    await target.parent.create(recursive: true);
-    final tmp = File('$filePath.tmp.$pid');
     final json = const JsonEncoder.withIndent('  ').convert(payload.toJson());
-    await tmp.writeAsString(json, flush: true);
-    await tmp.rename(filePath);
+    final writeFuture = _writeChain.then((_) async {
+      final target = File(filePath);
+      await target.parent.create(recursive: true);
+      final seq = ++_writeSeq;
+      final tmp = File('$filePath.tmp.$pid.$seq');
+      try {
+        await tmp.writeAsString(json, flush: true);
+        await tmp.rename(filePath);
+      } catch (_) {
+        try {
+          if (await tmp.exists()) {
+            await tmp.delete();
+          }
+        } catch (_) {
+          // Best-effort temp file cleanup.
+        }
+        rethrow;
+      }
+    });
+    _writeChain = writeFuture.catchError((Object _) {});
+    return writeFuture;
   }
 }

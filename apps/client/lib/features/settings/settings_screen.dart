@@ -87,28 +87,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   c.updateAlertSettings(quietHoursEnabled: v),
             ),
             Text(
-              '${s.warningThresholdLabel}: ${c.warningThresholdPercent.toStringAsFixed(0)}%',
+              '${s.warningThresholdLabel}: ${c.warningThresholdPercent.clamp(50.0, 90.0).toStringAsFixed(0)}%',
               style: Theme.of(context).textTheme.labelMedium,
             ),
-            Slider(
-              value: c.warningThresholdPercent,
-              min: 50,
-              max: 90,
-              divisions: 8,
-              onChanged: (double v) =>
-                  c.updateAlertSettings(warningThresholdPercent: v),
-            ),
-            Text(
-              '${s.criticalThresholdLabel}: ${c.criticalThresholdPercent.toStringAsFixed(0)}%',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-            Slider(
-              value: c.criticalThresholdPercent,
-              min: c.warningThresholdPercent,
-              max: 100,
-              divisions: 10,
-              onChanged: (double v) =>
-                  c.updateAlertSettings(criticalThresholdPercent: v),
+            Builder(
+              builder: (BuildContext context) {
+                final warningValue = c.warningThresholdPercent.clamp(50.0, 90.0);
+                final criticalMin = warningValue;
+                final criticalValue =
+                    c.criticalThresholdPercent.clamp(criticalMin, 100.0);
+                final criticalDivisions =
+                    ((100.0 - criticalMin) / 5.0).round().clamp(1, 10);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Slider(
+                      key: const Key('warning_threshold_slider'),
+                      value: warningValue,
+                      min: 50,
+                      max: 90,
+                      divisions: 8,
+                      onChanged: (double v) =>
+                          c.updateAlertSettings(warningThresholdPercent: v),
+                    ),
+                    Text(
+                      '${s.criticalThresholdLabel}: ${criticalValue.toStringAsFixed(0)}%',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    Slider(
+                      key: const Key('critical_threshold_slider'),
+                      value: criticalValue,
+                      min: criticalMin,
+                      max: 100,
+                      divisions: criticalDivisions,
+                      onChanged: (double v) =>
+                          c.updateAlertSettings(criticalThresholdPercent: v),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),
