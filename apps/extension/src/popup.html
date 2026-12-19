@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>QuotaPulse Collector</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 14px; width: 320px; background: #0f172a; color: #e2e8f0; font-size: 13px; }
+      h1 { font-size: 15px; margin: 0 0 4px; color: #f8fafc; }
+      .sub { font-size: 11px; color: #94a3b8; margin: 0 0 12px; }
+      .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+      label.field { display: block; font-size: 11px; color: #cbd5e1; margin-bottom: 4px; }
+      input[type="number"], input[type="password"] { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; margin-bottom: 8px; font-size: 12px; }
+      .btn { width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 12px; }
+      .btn-primary { background: #38bdf8; color: #0f172a; }
+      .btn-secondary { background: #334155; color: #f8fafc; }
+      .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+      .site-row { display: flex; align-items: center; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #334155; }
+      .site-row:last-child { border-bottom: 0; }
+      .site-name { font-size: 12px; }
+      .status { font-size: 11px; padding: 8px; border-radius: 6px; background: #0f172a; border: 1px solid #334155; min-height: 16px; word-break: break-word; }
+      .status.ok { border-color: #22c55e; color: #86efac; }
+      .status.err { border-color: #f87171; color: #fca5a5; }
+    </style>
+  </head>
+  <body>
+    <h1>QuotaPulse Collector</h1>
+    <p class="sub">Passive visible-text collector &middot; Loopback 127.0.0.1 only</p>
+
+    <div class="card">
+      <label class="field" for="portInput">Local Receiver Port (127.0.0.1)</label>
+      <input id="portInput" type="number" min="1" max="65535" value="47821" />
+
+      <label class="field" for="tokenInput">Pairing Bearer Token</label>
+      <input id="tokenInput" type="password" placeholder="Paste token from QuotaPulse desktop app" autocomplete="off" />
+
+      <button id="saveBtn" class="btn btn-secondary" type="button">Save Settings</button>
+    </div>
+
+    <div class="card">
+      <label class="field">Passive Site Capture (Optional Permissions)</label>
+      <div id="sitesList"></div>
+    </div>
+
+    <div class="card">
+      <button id="captureBtn" class="btn btn-primary" type="button">Capture Current Page Now</button>
+    </div>
+
+    <div id="statusBox" class="status">Ready.</div>
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>
