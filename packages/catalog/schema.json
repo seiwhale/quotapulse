@@ -79,7 +79,12 @@
         },
         "durationHours": { "type": "number", "exclusiveMinimum": 0 },
         "resetUtcHour": { "type": "integer", "minimum": 0, "maximum": 23 },
-        "resetDayOfWeek": { "type": "integer", "minimum": 0, "maximum": 6 },
+        "resetDayOfWeek": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6,
+          "description": "Day of week in UTC using JS Date.getUTCDay() numbering: 0 = Sunday, 1 = Monday, ..., 6 = Saturday."
+        },
         "rolloverMonths": { "type": "integer", "minimum": 0 },
         "unit": {
           "type": "string",

@@ -29,16 +29,55 @@ export const UNITS = new Set([
   'uploads',
 ]);
 
+export const BILLING_UNITS = new Set(['account', 'seat', 'contract']);
+
+const ROOT_KEYS = new Set(['schemaVersion', 'updatedAt', 'providers']);
+const PROVIDER_KEYS = new Set(['id', 'name', 'category', 'usageUrl', 'supportedSources', 'sourceNotes', 'tiers']);
+const TIER_KEYS = new Set(['id', 'name', 'monthlyPriceUsd', 'currency', 'billingUnit', 'waivedWindows', 'notes', 'windows']);
+const WINDOW_KEYS = new Set([
+  'windowKey',
+  'windowType',
+  'durationHours',
+  'resetUtcHour',
+  'resetDayOfWeek',
+  'rolloverMonths',
+  'unit',
+  'includedAmount',
+  'monthlyCap',
+  'speedMultipliers',
+  'notes',
+]);
+const SPEED_MULTIPLIER_KEYS = new Set(['label', 'minMultiplier', 'maxMultiplier']);
+
 const ID_RE = /^[a-z0-9_]+$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function checkAllowedKeys(obj, allowed, ctx, errors) {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
+      errors.push(`${ctx}: unexpected property "${key}"`);
+    }
+  }
+}
+
+function isValidHttpsUrl(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 function validateWindow(win, ctx, errors) {
   if (!win || typeof win !== 'object' || Array.isArray(win)) {
     errors.push(`${ctx}: window must be an object`);
     return;
   }
+  checkAllowedKeys(win, WINDOW_KEYS, ctx, errors);
   if (typeof win.windowKey !== 'string' || !ID_RE.test(win.windowKey)) {
     errors.push(`${ctx}: invalid windowKey`);
   }
@@ -59,6 +98,11 @@ function validateWindow(win, ctx, errors) {
       errors.push(`${ctx}: resetUtcHour must be an integer 0..23`);
     }
   }
+  if (win.resetDayOfWeek !== undefined) {
+    if (!Number.isInteger(win.resetDayOfWeek) || win.resetDayOfWeek < 0 || win.resetDayOfWeek > 6) {
+      errors.push(`${ctx}: resetDayOfWeek must be an integer 0..6 (0 = Sunday .. 6 = Saturday)`);
+    }
+  }
   if (!Number.isInteger(win.rolloverMonths) || win.rolloverMonths < 0) {
     errors.push(`${ctx}: rolloverMonths must be an integer >= 0`);
   }
@@ -68,15 +112,36 @@ function validateWindow(win, ctx, errors) {
   if (win.includedAmount !== undefined && (typeof win.includedAmount !== 'number' || !Number.isFinite(win.includedAmount) || win.includedAmount < 0)) {
     errors.push(`${ctx}: includedAmount must be a finite number >= 0`);
   }
+  if (win.monthlyCap !== undefined && (typeof win.monthlyCap !== 'number' || !Number.isFinite(win.monthlyCap) || win.monthlyCap < 0)) {
+    errors.push(`${ctx}: monthlyCap must be a finite number >= 0`);
+  }
+  if (win.notes !== undefined && typeof win.notes !== 'string') {
+    errors.push(`${ctx}: notes must be a string`);
+  }
   if (win.speedMultipliers !== undefined) {
     if (!Array.isArray(win.speedMultipliers) || win.speedMultipliers.length === 0) {
       errors.push(`${ctx}: speedMultipliers must be a non-empty array`);
     } else {
-      for (const sm of win.speedMultipliers) {
-        if (!sm || typeof sm.label !== 'string' || !sm.label || typeof sm.minMultiplier !== 'number' || typeof sm.maxMultiplier !== 'number' || sm.minMultiplier <= 0 || sm.maxMultiplier < sm.minMultiplier) {
-          errors.push(`${ctx}: invalid speedMultiplier entry`);
+      win.speedMultipliers.forEach((sm, smIdx) => {
+        const smCtx = `${ctx}.speedMultipliers[${smIdx}]`;
+        if (!sm || typeof sm !== 'object' || Array.isArray(sm)) {
+          errors.push(`${smCtx}: speedMultiplier must be an object`);
+          return;
         }
-      }
+        checkAllowedKeys(sm, SPEED_MULTIPLIER_KEYS, smCtx, errors);
+        if (
+          typeof sm.label !== 'string' ||
+          sm.label.trim().length === 0 ||
+          typeof sm.minMultiplier !== 'number' ||
+          !Number.isFinite(sm.minMultiplier) ||
+          typeof sm.maxMultiplier !== 'number' ||
+          !Number.isFinite(sm.maxMultiplier) ||
+          sm.minMultiplier <= 0 ||
+          sm.maxMultiplier < sm.minMultiplier
+        ) {
+          errors.push(`${smCtx}: invalid speedMultiplier entry`);
+        }
+      });
     }
   }
 }
@@ -86,6 +151,7 @@ function validateTier(tier, ctx, errors) {
     errors.push(`${ctx}: tier must be an object`);
     return;
   }
+  checkAllowedKeys(tier, TIER_KEYS, ctx, errors);
   if (typeof tier.id !== 'string' || !ID_RE.test(tier.id)) {
     errors.push(`${ctx}: invalid tier id`);
   }
@@ -98,10 +164,16 @@ function validateTier(tier, ctx, errors) {
   if (typeof tier.currency !== 'string' || !CURRENCY_RE.test(tier.currency)) {
     errors.push(`${ctx}: currency must be a 3-letter uppercase ISO code`);
   }
+  if (tier.billingUnit !== undefined && !BILLING_UNITS.has(tier.billingUnit)) {
+    errors.push(`${ctx}: invalid billingUnit "${tier.billingUnit}"`);
+  }
+  if (tier.notes !== undefined && typeof tier.notes !== 'string') {
+    errors.push(`${ctx}: notes must be a string`);
+  }
+  const seenKeys = new Set();
   if (!Array.isArray(tier.windows) || tier.windows.length === 0) {
     errors.push(`${ctx}: windows must be a non-empty array`);
   } else {
-    const seenKeys = new Set();
     tier.windows.forEach((w, idx) => {
       const wCtx = `${ctx}.windows[${idx}]`;
       validateWindow(w, wCtx, errors);
@@ -113,6 +185,26 @@ function validateTier(tier, ctx, errors) {
       }
     });
   }
+  if (tier.waivedWindows !== undefined) {
+    if (!Array.isArray(tier.waivedWindows)) {
+      errors.push(`${ctx}: waivedWindows must be an array`);
+    } else {
+      const seenWaived = new Set();
+      for (const wk of tier.waivedWindows) {
+        if (typeof wk !== 'string' || !ID_RE.test(wk)) {
+          errors.push(`${ctx}: invalid waivedWindow "${wk}"`);
+          continue;
+        }
+        if (seenWaived.has(wk)) {
+          errors.push(`${ctx}: duplicate waivedWindow "${wk}"`);
+        }
+        if (seenKeys.has(wk)) {
+          errors.push(`${ctx}: waivedWindow "${wk}" overlaps with active tier.windows`);
+        }
+        seenWaived.add(wk);
+      }
+    }
+  }
 }
 
 function validateProvider(provider, idx, errors) {
@@ -122,6 +214,7 @@ function validateProvider(provider, idx, errors) {
     return;
   }
   const label = typeof provider.id === 'string' && provider.id ? provider.id : ctx;
+  checkAllowedKeys(provider, PROVIDER_KEYS, label, errors);
   if (typeof provider.id !== 'string' || !ID_RE.test(provider.id)) {
     errors.push(`${label}: invalid provider id`);
   }
@@ -131,8 +224,11 @@ function validateProvider(provider, idx, errors) {
   if (!CATEGORIES.has(provider.category)) {
     errors.push(`${label}: invalid category "${provider.category}"`);
   }
-  if (typeof provider.usageUrl !== 'string' || !provider.usageUrl.startsWith('https://')) {
-    errors.push(`${label}: usageUrl must start with https://`);
+  if (!isValidHttpsUrl(provider.usageUrl)) {
+    errors.push(`${label}: usageUrl must be a valid https:// URL`);
+  }
+  if (provider.sourceNotes !== undefined && typeof provider.sourceNotes !== 'string') {
+    errors.push(`${label}: sourceNotes must be a string`);
   }
   if (!Array.isArray(provider.supportedSources) || provider.supportedSources.length === 0) {
     errors.push(`${label}: supportedSources must be a non-empty array`);
@@ -169,6 +265,7 @@ export function validateCatalog(catalog) {
   if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) {
     return { ok: false, errors: ['catalog must be a JSON object'] };
   }
+  checkAllowedKeys(catalog, ROOT_KEYS, 'root', errors);
   if (typeof catalog.schemaVersion !== 'string' || !SEMVER_RE.test(catalog.schemaVersion)) {
     errors.push('schemaVersion must be a semver string');
   }

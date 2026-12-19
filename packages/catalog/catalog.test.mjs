@@ -39,10 +39,13 @@ async function loadCatalogAndValidator() {
   return { data, validateCatalog };
 }
 
-test('schema.json exists and is valid JSON Schema', () => {
+test('schema.json exists, is valid JSON Schema, and documents resetDayOfWeek numbering', () => {
   const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
   assert.equal(schema.type, 'object');
   assert.ok(schema.properties.providers);
+  const dowDesc = schema.$defs?.window?.properties?.resetDayOfWeek?.description ?? '';
+  assert.match(dowDesc, /0\s*=\s*Sunday/i);
+  assert.match(dowDesc, /6\s*=\s*Saturday/i);
 });
 
 test('providers.json parses and passes validateCatalog with ok === true', async () => {
@@ -128,5 +131,86 @@ test('validateCatalog rejects malformed provider entries', async () => {
   const badRollover = structuredClone(data);
   badRollover.providers[0].tiers[0].windows[0].rolloverMonths = -1;
   assert.equal(validateCatalog(badRollover).ok, false);
+
+  const malformedHttpsUrl = structuredClone(data);
+  malformedHttpsUrl.providers[0].usageUrl = 'https://';
+  assert.equal(validateCatalog(malformedHttpsUrl).ok, false);
 });
+
+test('validateCatalog enforces additionalProperties: false across all object levels', async () => {
+  const { data, validateCatalog } = await loadCatalogAndValidator();
+
+  const extraRoot = structuredClone(data);
+  extraRoot.unexpected = true;
+  assert.equal(validateCatalog(extraRoot).ok, false);
+
+  const extraProvider = structuredClone(data);
+  extraProvider.providers[0].extraField = 1;
+  assert.equal(validateCatalog(extraProvider).ok, false);
+
+  const extraTier = structuredClone(data);
+  extraTier.providers[0].tiers[0].extraField = 'x';
+  assert.equal(validateCatalog(extraTier).ok, false);
+
+  const extraWindow = structuredClone(data);
+  extraWindow.providers[0].tiers[0].windows[0].extraField = 'y';
+  assert.equal(validateCatalog(extraWindow).ok, false);
+
+  const extraSpeed = structuredClone(data);
+  const codexPlusWin = extraSpeed.providers
+    .find((p) => p.id === 'openai_codex')
+    .tiers.find((t) => t.id === 'plus')
+    .windows[0];
+  codexPlusWin.speedMultipliers[0].extraField = 123;
+  assert.equal(validateCatalog(extraSpeed).ok, false);
+});
+
+test('validateCatalog validates optional fields, waivedWindows overlap, and finite speedMultipliers', async () => {
+  const { data, validateCatalog } = await loadCatalogAndValidator();
+
+  const badBillingUnit = structuredClone(data);
+  badBillingUnit.providers[0].tiers[0].billingUnit = 'workspace';
+  assert.equal(validateCatalog(badBillingUnit).ok, false);
+
+  const badDow = structuredClone(data);
+  badDow.providers[0].tiers[0].windows[0].resetDayOfWeek = 7;
+  assert.equal(validateCatalog(badDow).ok, false);
+
+  const badMonthlyCap = structuredClone(data);
+  badMonthlyCap.providers[0].tiers[0].windows[0].monthlyCap = -5;
+  assert.equal(validateCatalog(badMonthlyCap).ok, false);
+
+  const badNotes = structuredClone(data);
+  badNotes.providers[0].sourceNotes = 42;
+  assert.equal(validateCatalog(badNotes).ok, false);
+
+  const badTierNotes = structuredClone(data);
+  badTierNotes.providers[0].tiers[0].notes = ['not-a-string'];
+  assert.equal(validateCatalog(badTierNotes).ok, false);
+
+  const overlappingWaived = structuredClone(data);
+  overlappingWaived.providers[0].tiers[0].waivedWindows = ['five_hour'];
+  assert.equal(validateCatalog(overlappingWaived).ok, false);
+
+  const dupWaived = structuredClone(data);
+  const claudeUltra = dupWaived.providers.find((p) => p.id === 'claude').tiers.find((t) => t.id === 'ultra');
+  claudeUltra.waivedWindows = ['five_hour', 'five_hour'];
+  assert.equal(validateCatalog(dupWaived).ok, false);
+
+  const nanSpeed = structuredClone(data);
+  const codexWin = nanSpeed.providers.find((p) => p.id === 'openai_codex').tiers.find((t) => t.id === 'plus').windows[0];
+  codexWin.speedMultipliers[0].maxMultiplier = Number.NaN;
+  assert.equal(validateCatalog(nanSpeed).ok, false);
+
+  const infSpeed = structuredClone(data);
+  const codexWin2 = infSpeed.providers.find((p) => p.id === 'openai_codex').tiers.find((t) => t.id === 'plus').windows[0];
+  codexWin2.speedMultipliers[0].maxMultiplier = Number.POSITIVE_INFINITY;
+  assert.equal(validateCatalog(infSpeed).ok, false);
+
+  const blankLabelSpeed = structuredClone(data);
+  const codexWin3 = blankLabelSpeed.providers.find((p) => p.id === 'openai_codex').tiers.find((t) => t.id === 'plus').windows[0];
+  codexWin3.speedMultipliers[0].label = '   ';
+  assert.equal(validateCatalog(blankLabelSpeed).ok, false);
+});
+
 
