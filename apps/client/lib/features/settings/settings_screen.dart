@@ -211,12 +211,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (bool v) => c.updateNtfyConfig(enabled: v),
         ),
         TextField(
+          key: const Key('ntfy_topic_field'),
           controller: _ntfyTopicCtrl,
           decoration: InputDecoration(
             labelText: s.ntfyTopicLabel,
             border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              key: const Key('ntfy_topic_save_button'),
+              icon: const Icon(Icons.check),
+              onPressed: () => c.updateNtfyConfig(topic: _ntfyTopicCtrl.text),
+            ),
           ),
-          onChanged: (String v) => c.updateNtfyConfig(topic: v),
+          onSubmitted: (String v) => c.updateNtfyConfig(topic: v),
         ),
       ],
     );

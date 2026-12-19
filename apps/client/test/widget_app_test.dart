@@ -679,6 +679,88 @@ void main() {
     expect(const AppStrings(AppLocale.en).extensionGuideBody, isNot(contains('apps/extension/dist')));
     offline.dispose();
   });
+
+  test('concurrent sync calls register only once and changing syncServerUrl clears prior token', () async {
+    final fixedNow = DateTime.utc(2026, 12, 19, 10, 0);
+    var registerCount = 0;
+    final registerGate = Completer<void>();
+    final transport = CallbackHttpTransport((HttpTransportRequest req) async {
+      if (req.uri.path == '/v1/auth/register') {
+        registerCount += 1;
+        await registerGate.future;
+        return HttpTransportResponse(
+          statusCode: 201,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'userId': 'u_conc',
+            'deviceId': 'd_conc',
+            'accessToken': 'tok_server_a',
+          }),
+        );
+      }
+      if (req.uri.path == '/v1/alerts/channels') {
+        return HttpTransportResponse(
+          statusCode: 200,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{'channels': <dynamic>[]}),
+        );
+      }
+      if (req.uri.path == '/v1/sync/push') {
+        return HttpTransportResponse(
+          statusCode: 200,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'accepted': 0,
+            'rejected': 0,
+            'rejections': <dynamic>[],
+            'serverTime': '2026-12-19T10:00:00.000Z',
+          }),
+        );
+      }
+      if (req.uri.path == '/v1/sync/pull') {
+        return HttpTransportResponse(
+          statusCode: 200,
+          headers: const <String, String>{},
+          body: jsonEncode(<String, dynamic>{
+            'subscriptions': <dynamic>[],
+            'windows': <dynamic>[],
+            'serverTime': '2026-12-19T10:00:01.000Z',
+          }),
+        );
+      }
+      return const HttpTransportResponse(
+        statusCode: 404,
+        headers: <String, String>{},
+        body: '{"error":"not found"}',
+      );
+    });
+
+    final controller = AppController(
+      store: InMemoryQuotaStore(),
+      catalog: _testCatalog(),
+      clock: () => fixedNow,
+      enableTicker: false,
+      syncServerUrl: 'http://127.0.0.1:8787',
+      httpTransport: transport,
+    );
+    await controller.initialize();
+
+    final f1 = controller.syncNow();
+    final f2 = controller.updateNtfyConfig(enabled: true, topic: 'conc-topic');
+    registerGate.complete();
+    await Future.wait<Object?>(<Future<Object?>>[f1, f2]);
+
+    expect(registerCount, 1);
+    expect(controller.syncAccessToken, 'tok_server_a');
+
+    // Keeping the same URL preserves the token; switching URL clears it.
+    controller.updateSyncServerUrl('http://127.0.0.1:8787');
+    expect(controller.syncAccessToken, 'tok_server_a');
+
+    controller.updateSyncServerUrl('https://sync-b.example.com');
+    expect(controller.syncAccessToken, isNull);
+    controller.dispose();
+  });
 }
 
 class _DelayedLoadQuotaStore extends InMemoryQuotaStore {

@@ -187,6 +187,7 @@ class AppController extends ChangeNotifier {
   String? _syncAccessToken;
   SyncClient? _syncClient;
   bool _ownsSyncClient;
+  Future<SyncClient?>? _syncInitFuture;
   final HttpTransport? _httpTransport;
   String? _syncStatusMessage;
   DateTime? _lastSyncAt;
@@ -897,20 +898,41 @@ class AppController extends ChangeNotifier {
     return '$base/team-board?token=$token';
   }
 
-  Future<SyncClient?> _ensureSyncClientReady() async {
-    if (!hasConfiguredSyncServer) return null;
+  Future<SyncClient?> _ensureSyncClientReady() {
+    if (!hasConfiguredSyncServer) return Future<SyncClient?>.value(null);
     final client = syncClient;
     if ((client.accessToken == null || client.accessToken!.isEmpty) &&
         _syncAccessToken != null &&
         _syncAccessToken!.isNotEmpty) {
       client.accessToken = _syncAccessToken;
     }
-    if (client.accessToken == null || client.accessToken!.isEmpty) {
-      final hostname = Platform.localHostname;
-      final session = await client.register(
-        deviceName: hostname.isEmpty ? 'QuotaPulse Device' : hostname,
-        platform: Platform.operatingSystem,
-      );
+    if (client.accessToken != null && client.accessToken!.isNotEmpty) {
+      return Future<SyncClient?>.value(client);
+    }
+    final inflight = _syncInitFuture;
+    if (inflight != null) return inflight;
+
+    final capturedUrl = _syncServerUrl;
+    Future<SyncClient?>? created;
+    created = _registerSyncClient(client, capturedUrl).whenComplete(() {
+      if (identical(_syncInitFuture, created)) {
+        _syncInitFuture = null;
+      }
+    });
+    _syncInitFuture = created;
+    return created;
+  }
+
+  Future<SyncClient?> _registerSyncClient(
+    SyncClient client,
+    String capturedUrl,
+  ) async {
+    final hostname = Platform.localHostname;
+    final session = await client.register(
+      deviceName: hostname.isEmpty ? 'QuotaPulse Device' : hostname,
+      platform: Platform.operatingSystem,
+    );
+    if (_syncServerUrl == capturedUrl && identical(_syncClient, client)) {
       _syncAccessToken = session.accessToken;
     }
     return client;
@@ -943,7 +965,12 @@ class AppController extends ChangeNotifier {
 
   void updateSyncServerUrl(String url) {
     final trimmed = url.trim();
+    final changed = trimmed != _syncServerUrl;
     _syncServerUrl = trimmed;
+    if (changed) {
+      _syncAccessToken = null;
+      _syncInitFuture = null;
+    }
     if (_ownsSyncClient) {
       _syncClient?.close();
     }
