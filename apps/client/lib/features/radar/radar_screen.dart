@@ -178,7 +178,7 @@ class _UrgentBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Card(
-      color: cs.primaryContainer.withOpacity(0.45),
+      color: cs.primaryContainer.withAlpha(115),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Wrap(

@@ -64,14 +64,6 @@ class _QuotaPulseAppState extends State<QuotaPulseApp> {
     return ThemeData(
       useMaterial3: true,
       colorScheme: cs,
-      cardTheme: CardTheme(
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: cs.outlineVariant),
-        ),
-      ),
       appBarTheme: AppBarTheme(
         centerTitle: false,
         elevation: 0,
