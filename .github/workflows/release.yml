@@ -43,7 +43,7 @@ jobs:
             "dist/QuotaPulse-macOS-${RELEASE_VERSION}.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
+          name: release-macos-dmg
           path: apps/client/dist/*.dmg
 
   build-windows:
@@ -68,7 +68,7 @@ jobs:
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist/QuotaPulse-Windows-x64-${env:RELEASE_VERSION}.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-zip
+          name: release-windows-zip
           path: apps/client/dist/*.zip
 
   build-android:
@@ -95,7 +95,7 @@ jobs:
           cp build/app/outputs/bundle/release/app-release.aab "dist/QuotaPulse-Android-${RELEASE_VERSION}.aab"
       - uses: actions/upload-artifact@v4
         with:
-          name: android-packages
+          name: release-android-packages
           path: apps/client/dist/*
 
   build-ios:
@@ -116,7 +116,7 @@ jobs:
           (cd build/ios/iphoneos && zip -r "../../../dist/QuotaPulse-iOS-unsigned-${RELEASE_VERSION}.zip" Runner.app)
       - uses: actions/upload-artifact@v4
         with:
-          name: ios-unsigned
+          name: release-ios-unsigned
           path: apps/client/dist/*.zip
 
   build-server-and-extension:
@@ -140,7 +140,7 @@ jobs:
           (cd apps/extension && zip -r "dist/QuotaPulse-Extension-MV3-${RELEASE_VERSION}.zip" manifest.json src)
       - uses: actions/upload-artifact@v4
         with:
-          name: browser-extension
+          name: release-browser-extension
           path: apps/extension/dist/*.zip
 
   publish-release:
@@ -157,6 +157,7 @@ jobs:
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-*
           path: release-artifacts
           merge-multiple: true
       - name: Generate SHA256 checksums
